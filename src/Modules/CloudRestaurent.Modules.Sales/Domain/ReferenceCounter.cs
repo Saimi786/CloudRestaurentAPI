@@ -27,7 +27,16 @@ public class ReferenceCounter : Entity<Guid>, ITenantScoped
         CurrentValue = 0;
     }
 
-    /// <summary>Increment and return the formatted reference (e.g. "SAL-00042").</summary>
+    /// <summary>
+    /// Adopt a new prefix on an existing counter. The sequence carries on, so numbers
+    /// stay strictly increasing per branch even when the format changes.
+    /// </summary>
+    public void SetPrefix(string prefix)
+    {
+        if (!string.IsNullOrWhiteSpace(prefix)) Prefix = prefix;
+    }
+
+    /// <summary>Increment and return the formatted reference (e.g. "SAL-DHA5-00042").</summary>
     public string Next()
     {
         CurrentValue++;

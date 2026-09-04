@@ -76,6 +76,7 @@ internal static class OrderDtoBuilder
             order.SubtotalAmount, order.TaxAmount, order.DiscountAmount,
             order.PromotionDiscountAmount, order.GrandTotalAmount,
             paidTotal, order.GrandTotalAmount - paidTotal,
+            order.IsCreditSale,
             order.RewardPointsEarned, order.RewardPointsRedeemed, order.RewardPointsRedeemedAmount,
             lineDtos, payments, promotions);
     }

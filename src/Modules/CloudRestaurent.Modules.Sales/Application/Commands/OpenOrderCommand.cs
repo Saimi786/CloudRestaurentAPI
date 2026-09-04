@@ -73,8 +73,16 @@ public sealed class OpenOrderHandler(
             request.Type, company.DefaultCurrency,
             string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes!.Trim());
 
-        // Allocate sequential order number per branch — "SAL-00001" etc.
-        var orderNumber = await referenceCounters.NextAsync(tenantId, branch.Id, "Sale", "SAL", ct);
+        // Sequential per branch, but the branch code goes IN the number: the sequence
+        // restarts at each outlet while the unique index on (TenantId, OrderNumber) is
+        // tenant-wide, so a plain "SAL-00001" collided the moment a second branch took
+        // its first order. "SAL-DHA5-00001" is also the number support can look up
+        // without having to ask which outlet it came from.
+        var branchTag = string.IsNullOrWhiteSpace(branch.Code)
+            ? branch.Id.ToString("N")[..4].ToUpperInvariant()
+            : branch.Code.Trim().ToUpperInvariant();
+        var orderNumber = await referenceCounters.NextAsync(
+            tenantId, branch.Id, "Sale", $"SAL-{branchTag}", ct);
         order.SetOrderNumber(orderNumber);
 
         db.Set<Order>().Add(order);

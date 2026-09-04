@@ -24,13 +24,16 @@ public sealed class CreateFloorPlanValidator : AbstractValidator<CreateFloorPlan
     }
 }
 
-public sealed class CreateFloorPlanHandler(IAppDbContext db, ITenantContext tenantContext)
+public sealed class CreateFloorPlanHandler(IAppDbContext db, ITenantContext tenantContext, ICurrentUser currentUser)
     : IRequestHandler<CreateFloorPlanCommand, FloorPlanDto>
 {
     public async Task<FloorPlanDto> Handle(CreateFloorPlanCommand request, CancellationToken ct)
     {
         var tenantId = tenantContext.TenantId
             ?? throw new UnauthorizedException("No tenant in current context.");
+
+        // Tables, floor plans and stations belong to one outlet.
+        currentUser.EnsureCanAccess(request.BranchId);
 
         var branch = await db.Set<Branch>().FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)
             ?? throw new NotFoundException("Branch", request.BranchId);

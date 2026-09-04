@@ -26,13 +26,16 @@ public sealed class CreateKitchenStationValidator : AbstractValidator<CreateKitc
     }
 }
 
-public sealed class CreateKitchenStationHandler(IAppDbContext db, ITenantContext tenantContext)
+public sealed class CreateKitchenStationHandler(IAppDbContext db, ITenantContext tenantContext, ICurrentUser currentUser)
     : IRequestHandler<CreateKitchenStationCommand, KitchenStationDto>
 {
     public async Task<KitchenStationDto> Handle(CreateKitchenStationCommand request, CancellationToken ct)
     {
         var tenantId = tenantContext.TenantId
             ?? throw new UnauthorizedException("No tenant in current context.");
+
+        // Tables, floor plans and stations belong to one outlet.
+        currentUser.EnsureCanAccess(request.BranchId);
 
         var branch = await db.Set<Branch>().AsNoTracking()
             .FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)

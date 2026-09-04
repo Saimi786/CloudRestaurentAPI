@@ -23,7 +23,7 @@ public sealed class GetPriceRuleByIdHandler(IAppDbContext db)
             from br in brs.DefaultIfEmpty()
             where r.Id == request.Id
             select new PriceRuleDto(
-                r.Id, r.ProductId, p.Sku, p.Name,
+                r.Id, r.ProductId, p.Sku ?? "", p.Name,
                 r.BranchId, br != null ? br.Name : null,
                 r.Name, r.StartTime, r.EndTime, r.DaysOfWeek,
                 r.OverridePrice.Amount, r.OverridePrice.Currency,

@@ -34,7 +34,8 @@ public sealed class AddOrderLineValidator : AbstractValidator<AddOrderLineComman
 }
 
 public sealed class AddOrderLineHandler(
-    IAppDbContext db, IPriceResolver priceResolver, PromotionRecomputer promotions)
+    IAppDbContext db, IPriceResolver priceResolver, PromotionRecomputer promotions,
+    StockAvailabilityChecker stockCheck)
     : IRequestHandler<AddOrderLineCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(AddOrderLineCommand request, CancellationToken ct)
@@ -51,6 +52,21 @@ public sealed class AddOrderLineHandler(
 
         if (!product.IsActive)
             throw new BusinessRuleException($"Product '{product.Name}' is inactive.");
+
+        // A product restricted to certain outlets must not be sellable at the others —
+        // hiding it on the till is presentation, this is the rule.
+        if (!product.IsAvailableAtAllBranches)
+        {
+            var soldHere = await db.Set<CloudRestaurent.Modules.Catalog.Domain.ProductBranch>()
+                .AsNoTracking()
+                .AnyAsync(pb => pb.ProductId == product.Id && pb.BranchId == order.BranchId, ct);
+            if (!soldHere)
+                throw new BusinessRuleException($"\"{product.Name}\" isn't sold at this branch.");
+        }
+
+        // Refuse the line when it would oversell a product whose owner switched
+        // "allow selling below zero" off. Everything else stays sellable at any level.
+        await stockCheck.EnsureCanSellAsync(order, product.Id, request.Quantity, ct);
 
         // Resolve price via the rule engine (branch + time aware)
         var resolved = await priceResolver.ResolveAsync(product.Id, order.BranchId, DateTime.Now, ct);
@@ -94,7 +110,7 @@ public sealed class AddOrderLineHandler(
 
         var line = new OrderLine(
             lineId, order.Id,
-            product.Id, product.Sku, product.Name,
+            product.Id, product.Sku ?? "", product.Name,
             request.Quantity,
             new Money(resolved.Amount, resolved.Currency),
             string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes!.Trim());

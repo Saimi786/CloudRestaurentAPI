@@ -16,7 +16,11 @@ using Unit = CloudRestaurent.Modules.Catalog.Domain.Unit;
 
 namespace CloudRestaurent.Modules.Sales.Application.Commands;
 
-public sealed record CloseOrderCommand(Guid OrderId) : IRequest<OrderDto>;
+/// <summary>
+/// Close a ticket. <paramref name="OnCredit"/> settles it against the customer's account
+/// instead of demanding the money now — the "credit sale" every POS offers a regular.
+/// </summary>
+public sealed record CloseOrderCommand(Guid OrderId, bool OnCredit = false) : IRequest<OrderDto>;
 
 public sealed class CloseOrderHandler(
     IAppDbContext db,
@@ -63,14 +67,29 @@ public sealed class CloseOrderHandler(
             .Where(p => p.OrderId == order.Id)
             .SumAsync(p => (decimal?)p.Amount.Amount, ct) ?? 0m;
 
-        if (paidTotal + 0.0001m < grandTotal)
+        var owing = grandTotal - paidTotal;
+
+        if (request.OnCredit)
+        {
+            if (owing <= 0.0001m)
+                throw new BusinessRuleException(
+                    "Nothing is owing — close this sale normally rather than on credit.");
+            if (order.CustomerId is not { } creditCustomerId)
+                throw new BusinessRuleException(
+                    "A credit sale needs a customer. Attach one before charging it to an account.");
+
+            await EnsureWithinCreditLimitAsync(db, creditCustomerId, owing, ct);
+        }
+        else if (paidTotal + 0.0001m < grandTotal)
+        {
             throw new BusinessRuleException(
                 $"Order is not fully paid. Total {grandTotal:0.00}, paid {paidTotal:0.00}.");
+        }
 
         // All checks passed — flip status. Order.Close() also enforces these (defense in depth)
         // but its in-entity collection counts are zero, so we set the state directly via reflection
         // would be ugly; instead expose a simple method on Order that just changes status.
-        order.MarkClosed();
+        if (request.OnCredit) order.MarkClosedOnCredit(); else order.MarkClosed();
 
         await DeductRecipeStockAsync(db, tenantId, order, ct);
         await FreeTableIfAssigned(db, order, ct);
@@ -86,6 +105,64 @@ public sealed class CloseOrderHandler(
         await ledger.PostOrderClosedAsync(tenantId, order.Id, ct);
 
         return await OrderDtoBuilder.BuildAsync(db, order, ct);
+    }
+
+    /// <summary>
+    /// Refuse a credit sale that would take the customer past the limit they were given.
+    /// What they already owe is their opening balance plus unpaid credit sales, less what
+    /// they've paid us — the same figure the Customer Receipts screen shows.
+    /// </summary>
+    private static async Task EnsureWithinCreditLimitAsync(
+        IAppDbContext db, Guid customerId, decimal owing, CancellationToken ct)
+    {
+        var limit = await db.Set<Customer>().AsNoTracking()
+            .Where(c => c.Id == customerId)
+            .Select(c => EF.Property<decimal?>(c, "CreditLimitAmount"))
+            .FirstOrDefaultAsync(ct);
+        if (limit is not { } creditLimit || creditLimit <= 0) return;   // no limit set
+
+        var outstanding = await CustomerOutstandingAsync(db, customerId, ct);
+        if (outstanding + owing > creditLimit + 0.0001m)
+        {
+            throw new BusinessRuleException(
+                $"This would put the customer at {outstanding + owing:0.00}, over their " +
+                $"{creditLimit:0.00} credit limit. They currently owe {outstanding:0.00}.");
+        }
+    }
+
+    /// <summary>
+    /// What a customer owes right now: opening balance + unpaid credit sales − receipts.
+    /// </summary>
+    internal static async Task<decimal> CustomerOutstandingAsync(
+        IAppDbContext db, Guid customerId, CancellationToken ct)
+    {
+        var opening = await db.Set<Customer>().AsNoTracking()
+            .Where(c => c.Id == customerId)
+            .Select(c => c.OpeningBalance.Amount)
+            .FirstOrDefaultAsync(ct);
+
+        var creditOrders = await db.Set<Order>().AsNoTracking()
+            .Where(o => o.CustomerId == customerId && o.IsCreditSale)
+            .Select(o => new { o.Id, o.GrandTotalAmount })
+            .ToListAsync(ct);
+
+        var orderIds = creditOrders.Select(o => o.Id).ToList();
+        var paidByOrder = (await db.Set<Payment>().AsNoTracking()
+                .Where(p => orderIds.Contains(p.OrderId))
+                .Select(p => new { p.OrderId, p.Amount.Amount })
+                .ToListAsync(ct))
+            .GroupBy(p => p.OrderId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
+
+        var charged = creditOrders.Sum(o =>
+            Math.Max(0, o.GrandTotalAmount - paidByOrder.GetValueOrDefault(o.Id)));
+
+        var received = await db.Set<ContactPayment>().AsNoTracking()
+            .Where(cp => cp.ContactId == customerId && cp.Direction == ContactPaymentDirection.In)
+            .Select(cp => cp.Amount.Amount)
+            .ToListAsync(ct);
+
+        return opening + charged - received.Sum();
     }
 
     private static async Task DeductRecipeStockAsync(
@@ -108,8 +185,6 @@ public sealed class CloseOrderHandler(
             .ToListAsync(ct);
         var recipeByProduct = recipes.ToDictionary(r => r.ProductId);
 
-        if (recipes.Count == 0) return;
-
         var recipeIds = recipes.Select(r => r.Id).ToList();
         var ingredients = await db.Set<RecipeIngredient>().AsNoTracking()
             .Where(i => recipeIds.Contains(i.RecipeId))
@@ -130,41 +205,56 @@ public sealed class CloseOrderHandler(
             .Where(u => allUnitIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, ct);
 
-        // Combo components that ARE stock-tracked but have no recipe still need to deduct.
-        // This pass runs once per (component, qty) pair from combo expansion that has no
-        // matching recipe — so a "Coke" component on a "Burger Combo" deducts a Coke even
-        // though Coke isn't recipe-driven. Non-combo recipe-less lines stay on legacy
-        // semantics (no deduction) to avoid surprising existing tenants mid-flight.
-        var comboFallbackLines = lines
-            .Where(l => comboComponentIds.Contains(l.ProductId)
-                     && !recipeByProduct.ContainsKey(l.ProductId))
-            .ToList();
-        if (comboFallbackLines.Count > 0)
+        // One StockBalance instance per product for the whole order. A row created here
+        // isn't visible to a later query until SaveChanges, so two lines consuming the
+        // same product would otherwise each insert their own row for the same branch.
+        var balancesByProduct = new Dictionary<Guid, StockBalance>();
+
+        async Task<StockBalance> BalanceForAsync(Guid productId)
         {
-            var fallbackProductIds = comboFallbackLines.Select(l => l.ProductId).Distinct().ToList();
-            var fallbackProducts = await db.Set<Product>().AsNoTracking()
-                .Where(p => fallbackProductIds.Contains(p.Id) && p.IsStockTracked)
+            if (balancesByProduct.TryGetValue(productId, out var cached)) return cached;
+
+            var balance = await db.Set<StockBalance>()
+                .FirstOrDefaultAsync(b => b.BranchId == order.BranchId && b.ProductId == productId, ct);
+            if (balance is null)
+            {
+                balance = new StockBalance(Guid.NewGuid(), tenantId, order.BranchId, productId);
+                db.Set<StockBalance>().Add(balance);
+            }
+
+            balancesByProduct[productId] = balance;
+            return balance;
+        }
+
+        // Anything not recipe-driven deducts itself, provided it's stock-tracked: a bottled
+        // drink, a retail SKU, a combo component with no recipe. Without this the shelf and
+        // the on-hand figure drift apart by one unit on every such sale.
+        var directLines = lines
+            .Where(l => !recipeByProduct.ContainsKey(l.ProductId))
+            .ToList();
+        if (directLines.Count > 0)
+        {
+            var directProductIds = directLines.Select(l => l.ProductId).Distinct().ToList();
+            var directProducts = await db.Set<Product>().AsNoTracking()
+                .Where(p => directProductIds.Contains(p.Id) && p.IsStockTracked)
                 .ToDictionaryAsync(p => p.Id, ct);
 
-            foreach (var line in comboFallbackLines)
+            foreach (var line in directLines)
             {
-                if (!fallbackProducts.TryGetValue(line.ProductId, out var product)) continue;
+                if (!directProducts.TryGetValue(line.ProductId, out var product)) continue;
                 var totalDelta = -line.Quantity;
-                var balance = await db.Set<StockBalance>()
-                    .FirstOrDefaultAsync(b => b.BranchId == order.BranchId && b.ProductId == product.Id, ct);
-                if (balance is null)
-                {
-                    balance = new StockBalance(Guid.NewGuid(), tenantId, order.BranchId, product.Id);
-                    db.Set<StockBalance>().Add(balance);
-                }
+                var balance = await BalanceForAsync(product.Id);
                 balance.Apply(totalDelta, DateTimeOffset.UtcNow);
 
                 db.Set<StockMovement>().Add(new StockMovement(
                     Guid.NewGuid(), tenantId, order.BranchId, product.Id, product.UnitId,
                     StockMovementType.Sale, -line.Quantity, totalDelta,
                     reference: $"ORDER-{order.Id:N}"[..14],
-                    notes: "Combo component consumption",
-                    occurredAt: DateTimeOffset.UtcNow));
+                    notes: comboComponentIds.Contains(product.Id)
+                        ? "Combo component consumption"
+                        : "Sold item",
+                    occurredAt: DateTimeOffset.UtcNow,
+                    contactId: order.CustomerId));
             }
         }
 
@@ -183,16 +273,16 @@ public sealed class CloseOrderHandler(
                 if (!unitsById.TryGetValue(ingred.UnitId, out var fromUnit)) continue;
                 if (!unitsById.TryGetValue(product.UnitId, out var prodUnit)) continue;
 
-                var perItemInProductUnit = ingred.Quantity * fromUnit.ConversionFactor / prodUnit.ConversionFactor / yield;
+                // Recipe quantities are the *finished prepared* amount needed; if the
+                // ingredient loses mass to prep/cook (yield < 100), more raw stock is
+                // consumed per portion. Default yield 100 = no scaling.
+                var yieldPct = ingred.YieldPercent > 0 ? ingred.YieldPercent : 100m;
+                var yieldFactor = yieldPct / 100m;
+
+                var perItemInProductUnit = ingred.Quantity * fromUnit.ConversionFactor / prodUnit.ConversionFactor / yield / yieldFactor;
                 var totalDelta = -(perItemInProductUnit * line.Quantity);
 
-                var balance = await db.Set<StockBalance>()
-                    .FirstOrDefaultAsync(b => b.BranchId == order.BranchId && b.ProductId == product.Id, ct);
-                if (balance is null)
-                {
-                    balance = new StockBalance(Guid.NewGuid(), tenantId, order.BranchId, product.Id);
-                    db.Set<StockBalance>().Add(balance);
-                }
+                var balance = await BalanceForAsync(product.Id);
                 balance.Apply(totalDelta, DateTimeOffset.UtcNow);
 
                 db.Set<StockMovement>().Add(new StockMovement(
@@ -200,7 +290,8 @@ public sealed class CloseOrderHandler(
                     StockMovementType.Sale, -ingred.Quantity * line.Quantity, totalDelta,
                     reference: $"ORDER-{order.Id:N}"[..14],
                     notes: "Recipe consumption for sold item",
-                    occurredAt: DateTimeOffset.UtcNow));
+                    occurredAt: DateTimeOffset.UtcNow,
+                    contactId: order.CustomerId));
             }
         }
     }

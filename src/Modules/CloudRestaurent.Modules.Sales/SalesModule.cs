@@ -21,6 +21,7 @@ public sealed class SalesModule : IModuleInstaller
     {
         services.AddScoped<IReferenceCounterService, ReferenceCounterService>();
         services.AddScoped<PromotionRecomputer>();
+        services.AddScoped<Application.Common.StockAvailabilityChecker>();
         services.AddSingleton(TimeProvider.System);
         services.AddHostedService<RewardPointsExpiryJob>();
     }

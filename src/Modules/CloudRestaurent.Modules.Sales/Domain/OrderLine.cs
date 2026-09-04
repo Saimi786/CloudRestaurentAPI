@@ -46,6 +46,18 @@ public class OrderLine : Entity<Guid>
     public void AddModifier(OrderLineModifier modifier) => _modifiers.Add(modifier);
 
     /// <summary>
+    /// Change how many of this item the customer is taking. The cashier's natural gesture
+    /// at the till is +/- on the line, not delete-and-re-ring. Caller must re-snapshot
+    /// totals afterwards, exactly as with a price override.
+    /// </summary>
+    public void SetQuantity(decimal quantity)
+    {
+        if (quantity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(quantity), "Quantity must be > 0. Remove the line instead.");
+        Quantity = quantity;
+    }
+
+    /// <summary>
     /// Replace the resolved unit price with a manager-approved override. Caller must
     /// have re-snapshotted totals after the change — this method only mutates the price.
     /// </summary>

@@ -11,13 +11,23 @@ public sealed record GetFloorPlansQuery(
     Guid? BranchId = null,
     bool IncludeInactive = false) : IRequest<IReadOnlyList<FloorPlanDto>>;
 
-public sealed class GetFloorPlansHandler(IAppDbContext db)
+public sealed class GetFloorPlansHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<GetFloorPlansQuery, IReadOnlyList<FloorPlanDto>>
 {
     public async Task<IReadOnlyList<FloorPlanDto>> Handle(GetFloorPlansQuery request, CancellationToken ct)
     {
         var plans = db.Set<FloorPlan>().AsNoTracking();
-        if (request.BranchId is { } bid) plans = plans.Where(p => p.BranchId == bid);
+        if (request.BranchId is { } scopedBranch)
+        {
+            currentUser.EnsureCanAccess(scopedBranch);
+            plans = plans.Where(p => p.BranchId == scopedBranch);
+        }
+        else if (!currentUser.CanAccessAllBranches)
+        {
+            // Scoped users only ever see their own outlets.
+            var allowedBranches = currentUser.BranchIds;
+            plans = plans.Where(p => allowedBranches.Contains(p.BranchId));
+        }
         if (!request.IncludeInactive) plans = plans.Where(p => p.IsActive);
 
         return await (

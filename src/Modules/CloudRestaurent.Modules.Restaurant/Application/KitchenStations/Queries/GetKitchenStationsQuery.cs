@@ -11,13 +11,23 @@ public sealed record GetKitchenStationsQuery(
     Guid? BranchId = null,
     bool IncludeInactive = false) : IRequest<IReadOnlyList<KitchenStationDto>>;
 
-public sealed class GetKitchenStationsHandler(IAppDbContext db)
+public sealed class GetKitchenStationsHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<GetKitchenStationsQuery, IReadOnlyList<KitchenStationDto>>
 {
     public async Task<IReadOnlyList<KitchenStationDto>> Handle(GetKitchenStationsQuery request, CancellationToken ct)
     {
         var query = db.Set<KitchenStation>().AsNoTracking();
-        if (request.BranchId is { } b) query = query.Where(s => s.BranchId == b);
+        if (request.BranchId is { } scopedBranch)
+        {
+            currentUser.EnsureCanAccess(scopedBranch);
+            query = query.Where(s => s.BranchId == scopedBranch);
+        }
+        else if (!currentUser.CanAccessAllBranches)
+        {
+            // Scoped users only ever see their own outlets.
+            var allowedBranches = currentUser.BranchIds;
+            query = query.Where(s => allowedBranches.Contains(s.BranchId));
+        }
         if (!request.IncludeInactive) query = query.Where(s => s.IsActive);
 
         return await (

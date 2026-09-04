@@ -64,6 +64,8 @@ public sealed record OrderDto(
     decimal GrandTotalAmount,
     decimal PaidTotal,
     decimal Balance,
+    /// <summary>True when the ticket closed with money owing, on the customer's account.</summary>
+    bool IsCreditSale,
     int RewardPointsEarned,
     int RewardPointsRedeemed,
     decimal RewardPointsRedeemedAmount,

@@ -38,4 +38,37 @@ public sealed class PriceResolver(IAppDbContext db) : IPriceResolver
             matching.OverridePrice.Amount, matching.OverridePrice.Currency,
             matching.Id, matching.Name);
     }
+
+    public async Task<IReadOnlyDictionary<Guid, ResolvedPrice>> ResolveManyAsync(
+        IReadOnlyCollection<Guid> productIds, Guid? branchId, DateTime atLocal, CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, ResolvedPrice>();
+        if (productIds.Count == 0) return result;
+
+        // One query for every candidate rule, then the same precedence applied per
+        // product as the single-product path — kept side by side so the two can't drift.
+        var candidates = await db.Set<PriceRule>().AsNoTracking()
+            .Where(r => r.IsActive && productIds.Contains(r.ProductId) &&
+                        (r.BranchId == null || r.BranchId == branchId))
+            .ToListAsync(ct);
+
+        foreach (var group in candidates.GroupBy(r => r.ProductId))
+        {
+            var winner = group
+                .Where(r => r.MatchesContext(branchId, atLocal))
+                .OrderByDescending(r => r.BranchId.HasValue)  // branch-specific beats branch-null
+                .ThenByDescending(r => r.Priority)
+                .ThenByDescending(r => r.StartTime.HasValue)  // time-windowed beats all-day
+                .FirstOrDefault();
+
+            if (winner is not null)
+            {
+                result[group.Key] = new ResolvedPrice(
+                    winner.OverridePrice.Amount, winner.OverridePrice.Currency,
+                    winner.Id, winner.Name);
+            }
+        }
+
+        return result;
+    }
 }

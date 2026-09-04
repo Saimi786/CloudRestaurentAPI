@@ -64,8 +64,10 @@ public sealed class RefundOrderHandler(
             // Pull the canonical product unit for any line we restock — needed for StockMovement.
             var productIds = request.Lines.Select(rl =>
                 order.Lines.First(l => l.Id == rl.OrderLineId).ProductId).Distinct().ToList();
+            // Only stock-tracked products get a movement. Restocking an untracked item
+            // invents a StockBalance for something the system never counted.
             var productUnits = await db.Set<CloudRestaurent.Modules.Catalog.Domain.Product>().AsNoTracking()
-                .Where(p => productIds.Contains(p.Id))
+                .Where(p => productIds.Contains(p.Id) && p.IsStockTracked)
                 .Select(p => new { p.Id, p.UnitId })
                 .ToDictionaryAsync(p => p.Id, p => p.UnitId, ct);
 
@@ -83,10 +85,10 @@ public sealed class RefundOrderHandler(
                     var occurredAt = DateTimeOffset.UtcNow;
                     db.Set<StockMovement>().Add(new StockMovement(
                         Guid.NewGuid(), tenantId, order.BranchId, orderLine.ProductId,
-                        unitId, StockMovementType.TransferIn,
+                        unitId, StockMovementType.SaleReturn,
                         rl.Quantity, rl.Quantity,
                         $"Refund {order.OrderNumber}", $"Restocked from refund {refund.Id:N}",
-                        occurredAt));
+                        occurredAt, order.CustomerId));
 
                     var balance = await db.Set<StockBalance>()
                         .FirstOrDefaultAsync(b =>

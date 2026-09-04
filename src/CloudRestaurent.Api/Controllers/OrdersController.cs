@@ -51,6 +51,24 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
     public async Task<ActionResult<OrderDto>> RemoveLine(Guid id, Guid lineId, CancellationToken ct) =>
         Ok(await mediator.Send(new RemoveOrderLineCommand(id, lineId), ct));
 
+    public sealed record SetLineQuantityBody(decimal Quantity);
+
+    /// <summary>
+    /// Change a line's quantity in place. Without this the till's only way to correct a
+    /// quantity is to delete the line and re-ring it, losing its modifiers.
+    /// </summary>
+    [HttpPut("{id:guid}/lines/{lineId:guid}/quantity")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> SetLineQuantity(
+        Guid id, Guid lineId, [FromBody] SetLineQuantityBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new SetOrderLineQuantityCommand(id, lineId, body.Quantity), ct));
+
+    /// <summary>Empty the cart but keep the ticket open (its table and customer stay).</summary>
+    [HttpDelete("{id:guid}/lines")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> ClearLines(Guid id, CancellationToken ct) =>
+        Ok(await mediator.Send(new ClearOrderLinesCommand(id), ct));
+
     public sealed record AddPaymentBody(PaymentMethod Method, decimal Amount, string? Reference);
 
     [HttpPost("{id:guid}/payments")]
@@ -66,6 +84,15 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
     public async Task<ActionResult<OrderDto>> OverrideLinePrice(
         Guid id, Guid lineId, [FromBody] OverrideLinePriceBody body, CancellationToken ct) =>
         Ok(await mediator.Send(new OverrideLinePriceCommand(id, lineId, body.UnitPrice), ct));
+
+    public sealed record SetCustomerBody(Guid? CustomerId);
+
+    /// <summary>Attach a customer to an open ticket, or clear it back to a walk-in.</summary>
+    [HttpPut("{id:guid}/customer")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> SetCustomer(
+        Guid id, [FromBody] SetCustomerBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new SetOrderCustomerCommand(id, body.CustomerId), ct));
 
     public sealed record SetDiscountBody(decimal DiscountAmount);
 
@@ -90,8 +117,9 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
 
     [HttpPost("{id:guid}/close")]
     [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier}")]
-    public async Task<ActionResult<OrderDto>> Close(Guid id, CancellationToken ct) =>
-        Ok(await mediator.Send(new CloseOrderCommand(id), ct));
+    public async Task<ActionResult<OrderDto>> Close(
+        Guid id, [FromQuery] bool onCredit = false, CancellationToken ct = default) =>
+        Ok(await mediator.Send(new CloseOrderCommand(id, onCredit), ct));
 
     [HttpPost("{id:guid}/void")]
     [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager}")]

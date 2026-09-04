@@ -2,6 +2,7 @@ using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Modules.Accounting.Domain;
 using CloudRestaurent.Modules.Inventory.Domain;
 using CloudRestaurent.Modules.Sales.Domain;
+using CloudRestaurent.Modules.Contacts.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace CloudRestaurent.Modules.Accounting.Infrastructure;
@@ -58,6 +59,22 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
                 Guid.NewGuid(), tenantId, paymentAcct.Id, LedgerSide.Debit,
                 p.Amount.Amount, ccy, "Sale", orderId,
                 $"Payment via {p.Method} for {order.OrderNumber}", batchId, operationDate));
+        }
+
+        // Debit: Accounts Receivable for whatever the customer still owes on a credit
+        // sale. Without this the entry wouldn't balance — revenue was earned but no cash
+        // came in.
+        if (order.IsCreditSale)
+        {
+            var owing = order.GrandTotalAmount - payments.Sum(p => p.Amount.Amount);
+            var arAcct = byCode.GetValueOrDefault("1100");
+            if (owing > 0 && arAcct is not null)
+            {
+                lines.Add(new AccountTransaction(
+                    Guid.NewGuid(), tenantId, arAcct.Id, LedgerSide.Debit,
+                    owing, ccy, "Sale", orderId,
+                    $"On account — {order.OrderNumber}", batchId, operationDate));
+            }
         }
 
         // Debit: Discount (contra-revenue) if any
@@ -245,6 +262,51 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
             Guid.NewGuid(), tenantId, paymentAcct.Id, LedgerSide.Credit,
             payment.Amount, bill.Currency, "BillPayment", payment.Id,
             $"Paid {payment.Method}", batchId, payment.PaidAt));
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostContactReceiptAsync(Guid tenantId, Guid contactPaymentId, CancellationToken ct)
+    {
+        var batchId = $"ARRCP-{contactPaymentId:N}";
+        if (await db.Set<AccountTransaction>().AnyAsync(t => t.BatchId == batchId, ct)) return;
+
+        var payment = await db.Set<ContactPayment>().AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == contactPaymentId, ct);
+        if (payment is null || payment.Direction != ContactPaymentDirection.In) return;
+
+        var accounts = await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct);
+        var byCode = accounts.ToDictionary(a => a.Code);
+        var ar = byCode.GetValueOrDefault("1100");
+        if (ar is null) return;
+
+        var cashAcct = byCode.GetValueOrDefault("1000");
+        var bankAcct = byCode.GetValueOrDefault("1010");
+        var walletAcct = byCode.GetValueOrDefault("1020") ?? bankAcct ?? cashAcct;
+
+        var receiptAcct = payment.Method switch
+        {
+            ContactPaymentMethod.Cash => cashAcct,
+            ContactPaymentMethod.Card => bankAcct,
+            ContactPaymentMethod.BankTransfer => bankAcct,
+            ContactPaymentMethod.Cheque => bankAcct,
+            ContactPaymentMethod.Wallet => walletAcct,
+            _ => cashAcct
+        };
+        if (receiptAcct is null) return;
+
+        var when = new DateTimeOffset(payment.PaidOn.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var amount = payment.Amount.Amount;
+        var currency = payment.Amount.Currency;
+
+        db.Set<AccountTransaction>().Add(new AccountTransaction(
+            Guid.NewGuid(), tenantId, receiptAcct.Id, LedgerSide.Debit,
+            amount, currency, "ContactReceipt", payment.Id,
+            $"Receipt {payment.Number}", batchId, when));
+        db.Set<AccountTransaction>().Add(new AccountTransaction(
+            Guid.NewGuid(), tenantId, ar.Id, LedgerSide.Credit,
+            amount, currency, "ContactReceipt", payment.Id,
+            "Customer payment received", batchId, when));
 
         await db.SaveChangesAsync(ct);
     }

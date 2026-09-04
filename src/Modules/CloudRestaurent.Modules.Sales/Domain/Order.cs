@@ -62,6 +62,17 @@ public class Order : AuditableEntity<Guid>, ITenantScoped
 
     public void SetOrderNumber(string orderNumber) => OrderNumber = orderNumber;
 
+    /// <summary>
+    /// Attach (or clear) the customer on an open ticket. A cashier usually asks for the
+    /// phone number after the items are already rung up, so this can't be open-time only.
+    /// </summary>
+    public void SetCustomer(Guid? customerId)
+    {
+        if (Status != OrderStatus.Open)
+            throw new InvalidOperationException("Cannot change the customer on a closed order.");
+        CustomerId = customerId;
+    }
+
     public void SetDiscount(decimal discountAmount)
     {
         if (discountAmount < 0) throw new ArgumentOutOfRangeException(nameof(discountAmount));
@@ -165,6 +176,27 @@ public class Order : AuditableEntity<Guid>, ITenantScoped
     /// Used by the close handler when lines/payments live in the DB but aren't loaded
     /// into the entity (the handler does its own lines-exist + paid-in-full checks via SQL).
     /// </summary>
+    /// <summary>
+    /// True when the order closed with money still owing, charged to the customer's
+    /// account rather than collected at the till. The amount owed stays derivable as
+    /// grand total minus payments, so there's no second copy of it to drift.
+    /// </summary>
+    public bool IsCreditSale { get; private set; }
+
+    /// <summary>
+    /// Close while still owed money, putting the balance on the customer's account.
+    /// Requires a customer — a walk-in has no account to charge.
+    /// </summary>
+    public void MarkClosedOnCredit()
+    {
+        EnsureOpen();
+        if (CustomerId is null)
+            throw new InvalidOperationException("A credit sale needs a customer to charge.");
+        IsCreditSale = true;
+        Status = OrderStatus.Closed;
+        ClosedAt = DateTimeOffset.UtcNow;
+    }
+
     public void MarkClosed()
     {
         EnsureOpen();

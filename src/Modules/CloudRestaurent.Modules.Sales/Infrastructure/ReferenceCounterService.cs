@@ -20,6 +20,12 @@ public sealed class ReferenceCounterService(IAppDbContext db) : IReferenceCounte
             counter = new ReferenceCounter(Guid.NewGuid(), tenantId, branchId, documentType, prefix);
             db.Set<ReferenceCounter>().Add(counter);
         }
+        else
+        {
+            // The caller decides the format; a counter created under an older prefix
+            // adopts the new one and keeps counting from where it was.
+            counter.SetPrefix(prefix);
+        }
 
         var next = counter.Next();
         // SaveChanges is the caller's responsibility — happens once for the whole order.
