@@ -18,6 +18,7 @@ using CloudRestaurent.Modules.SaaS;
 using CloudRestaurent.Modules.Sales;
 using CloudRestaurent.Modules.Tax;
 using CloudRestaurent.Modules.Tenancy;
+using Scalar.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using OpenTelemetry.Resources;
@@ -27,10 +28,33 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Console for a dev terminal, plus a rolling file so an error that happened yesterday
+// is still there today. Everything below can be overridden from appsettings.
 builder.Host.UseSerilog((ctx, cfg) => cfg
     .ReadFrom.Configuration(ctx.Configuration)
     .Enrich.FromLogContext()
-    .WriteTo.Console());
+    .WriteTo.Console()
+    .WriteTo.File(
+        path: Path.Combine(AppContext.BaseDirectory, "logs", "log-.txt"),
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 31,
+        fileSizeLimitBytes: 50_000_000,
+        rollOnFileSizeLimit: true,
+        shared: true,
+        outputTemplate:
+            "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}")
+    // Errors also land in their own file, so "what broke" doesn't mean grepping
+    // through a day of request logs.
+    .WriteTo.Logger(l => l
+        .Filter.ByIncludingOnly(e => e.Level >= Serilog.Events.LogEventLevel.Error)
+        .WriteTo.File(
+            path: Path.Combine(AppContext.BaseDirectory, "logs", "errors-.txt"),
+            rollingInterval: RollingInterval.Day,
+            retainedFileCountLimit: 90,
+            shared: true,
+            outputTemplate:
+                "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext}{NewLine}" +
+                "  {Message:lj}{NewLine}{Exception}{NewLine}")));
 
 // OpenTelemetry — traces + metrics. Console exporter for dev; OTLP wired but only
 // activated when OTEL_EXPORTER_OTLP_ENDPOINT is set (so prod ops choose the backend
@@ -131,6 +155,9 @@ builder.Services.AddAuthorization();
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider, PermissionPolicyProvider>();
 builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, PermissionAuthorizationHandler>();
+// SuperAdmin is the top of the role hierarchy, so give it every role — otherwise the
+// plain [Authorize(Roles = ...)] lists (which mostly don't name it) lock it out.
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authentication.IClaimsTransformation, SuperAdminRoleExpansion>();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
     .WithOrigins("http://localhost:4200")
     .AllowAnyHeader()
@@ -144,7 +171,8 @@ builder.Services.AddSignalR();
 builder.Services.AddSingleton<IKitchenNotifier, SignalRKitchenNotifier>();
 
 builder.Services.AddControllers();
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
 
 var app = builder.Build();
 
@@ -156,11 +184,20 @@ using (var scope = app.Services.CreateScope())
 
 if (app.Environment.IsDevelopment())
 {
+    // JSON document at /openapi/v1.json, browsable API reference at /scalar/v1.
+    // Development-only: the contract is public to our own clients, not to the internet.
     app.MapOpenApi();
+    app.MapScalarApiReference(options => options
+        .WithTitle("CloudRestaurent API")
+        .WithTheme(ScalarTheme.BluePlanet));
 }
 
-app.UseExceptionHandler();
+// Request logging goes OUTSIDE the exception handler so it records the status the client
+// actually received. The other way round, the exception passes through Serilog before the
+// handler converts it, and every handled NotFound/validation/business-rule error is logged
+// as an unhandled 500 — which is exactly the noise that makes an error log useless.
 app.UseSerilogRequestLogging();
+app.UseExceptionHandler();
 // Serve tenant uploads (logos, future images) from ContentRoot/wwwroot/uploads at /uploads/*.
 // Configured explicitly with a PhysicalFileProvider so the request pipeline doesn't depend on
 // WebRootPath being non-null — wwwroot may not exist on a fresh checkout, but uploaded files

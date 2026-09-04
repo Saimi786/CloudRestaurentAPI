@@ -12,6 +12,20 @@ public interface IPriceResolver
         Guid? branchId,
         DateTime atLocal,
         CancellationToken ct);
+
+    /// <summary>
+    /// Same rules, resolved for many products at once. The POS needs the effective price
+    /// of an entire catalogue to draw its tiles; calling <see cref="ResolveAsync"/> per
+    /// product would be one round trip each.
+    ///
+    /// Only products with a winning rule appear in the result — anything missing is at
+    /// its base price.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, ResolvedPrice>> ResolveManyAsync(
+        IReadOnlyCollection<Guid> productIds,
+        Guid? branchId,
+        DateTime atLocal,
+        CancellationToken ct);
 }
 
 public sealed record ResolvedPrice(

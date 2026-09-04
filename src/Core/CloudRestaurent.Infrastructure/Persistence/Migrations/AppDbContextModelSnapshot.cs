@@ -172,6 +172,14 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<int>("FiscalYearStartMonth")
                         .HasColumnType("int");
 
+                    b.Property<string>("Kot1PrinterName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Kot2PrinterName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<bool>("PosShowStockLevel")
                         .HasColumnType("bit");
 
@@ -179,6 +187,10 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(8)
                         .HasColumnType("nvarchar(8)");
+
+                    b.Property<string>("ReceiptPrinterName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<decimal>("RewardPointsAmountPerPoint")
                         .HasPrecision(18, 4)
@@ -1081,6 +1093,11 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("AllowNegativeStock")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<string>("Barcode")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -1123,6 +1140,11 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsAvailable")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsAvailableAtAllBranches")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<bool>("IsPurchased")
                         .HasColumnType("bit");
 
@@ -1135,17 +1157,25 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsTaxable")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("MergeItem")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("PrintOnKot1")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("PrintOnKot2")
+                        .HasColumnType("bit");
 
                     b.Property<decimal?>("ReorderPoint")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
                     b.Property<string>("Sku")
-                        .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
@@ -1202,7 +1232,8 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.HasIndex("UnitId");
 
                     b.HasIndex("TenantId", "Sku")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[Sku] IS NOT NULL");
 
                     b.ToTable("Products", (string)null);
                 });
@@ -1257,6 +1288,69 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId");
 
                     b.ToTable("ProductAvailabilityWindows", (string)null);
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Catalog.Domain.ProductBarcode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "Code")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "ProductId");
+
+                    b.ToTable("ProductBarcodes", (string)null);
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Catalog.Domain.ProductBranch", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "BranchId");
+
+                    b.HasIndex("TenantId", "ProductId", "BranchId")
+                        .IsUnique();
+
+                    b.ToTable("ProductBranches", (string)null);
                 });
 
             modelBuilder.Entity("CloudRestaurent.Modules.Catalog.Domain.Recipes.Recipe", b =>
@@ -1328,6 +1422,12 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("UnitId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("YieldPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)")
+                        .HasDefaultValue(100m);
 
                     b.HasKey("Id");
 
@@ -1461,6 +1561,92 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("UnitGroups", (string)null);
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Contacts.Domain.ContactPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("AllocatedAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid?>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContactId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Direction")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Method")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateOnly>("PaidOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.ComplexProperty(typeof(Dictionary<string, object>), "Amount", "CloudRestaurent.Modules.Contacts.Domain.ContactPayment.Amount#Money", b1 =>
+                        {
+                            b1.IsRequired();
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(18, 4)
+                                .HasColumnType("decimal(18,4)")
+                                .HasColumnName("Amount");
+
+                            b1.Property<string>("Currency")
+                                .IsRequired()
+                                .HasMaxLength(3)
+                                .HasColumnType("nvarchar(3)")
+                                .HasColumnName("Currency");
+                        });
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "Number")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "PaidOn");
+
+                    b.HasIndex("TenantId", "ContactId", "Direction");
+
+                    b.ToTable("ContactPayments", (string)null);
                 });
 
             modelBuilder.Entity("CloudRestaurent.Modules.Contacts.Domain.Customer", b =>
@@ -1895,6 +2081,9 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("BranchId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ContactId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -1943,6 +2132,8 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.HasIndex("OccurredAt");
 
                     b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "ContactId");
 
                     b.HasIndex("TenantId", "BranchId", "ProductId", "OccurredAt");
 
@@ -2066,6 +2257,9 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("BillId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ContactPaymentId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("Method")
                         .HasColumnType("int");
 
@@ -2082,6 +2276,8 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BillId");
+
+                    b.HasIndex("ContactPaymentId");
 
                     b.ToTable("SupplierBillPayments", (string)null);
                 });
@@ -2899,6 +3095,9 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<bool>("IsCreditSale")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
@@ -3492,6 +3691,24 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.HasOne("CloudRestaurent.Modules.Catalog.Domain.Modifiers.ModifierGroup", null)
                         .WithMany("Modifiers")
                         .HasForeignKey("ModifierGroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Catalog.Domain.ProductBarcode", b =>
+                {
+                    b.HasOne("CloudRestaurent.Modules.Catalog.Domain.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Catalog.Domain.ProductBranch", b =>
+                {
+                    b.HasOne("CloudRestaurent.Modules.Catalog.Domain.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

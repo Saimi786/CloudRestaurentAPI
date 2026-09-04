@@ -26,5 +26,9 @@ public sealed class BusinessSettingsConfiguration : IEntityTypeConfiguration<Bus
         builder.Property(s => s.RewardPointsRedeemValue).HasPrecision(18, 6);
         builder.Property(s => s.RewardPointsMinOrderForRedeem).HasPrecision(18, 2);
         builder.Property(s => s.RewardPointsExpiryUnit).HasConversion<int>();
+
+        builder.Property(s => s.Kot1PrinterName).HasMaxLength(100);
+        builder.Property(s => s.Kot2PrinterName).HasMaxLength(100);
+        builder.Property(s => s.ReceiptPrinterName).HasMaxLength(100);
     }
 }

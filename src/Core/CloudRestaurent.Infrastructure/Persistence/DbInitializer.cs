@@ -16,6 +16,7 @@ public sealed class DbInitializer(
     AppDbContext db,
     UserManager<AppUser> userManager,
     RoleManager<AppRole> roleManager,
+    IIdentityService identity,
     ILogger<DbInitializer> logger) : IDbInitializer
 {
     private static readonly Guid DemoTenantId = new("11111111-1111-1111-1111-111111111111");
@@ -37,7 +38,8 @@ public sealed class DbInitializer(
         await EnsureAdminUserAsync();
         await EnsureCatalogSeedAsync(ct);
         await EnsureRestaurantSeedAsync(ct);
-        await EnsureChartOfAccountsAsync(ct);
+        await EnsureTenantDefaultsAsync(ct);
+        await EnsureLocationSupportUsersAsync(ct);
 
         logger.LogInformation("Database initialization complete.");
     }
@@ -65,27 +67,89 @@ public sealed class DbInitializer(
         new("5100", "General Expense",     AccountClass.Expense)
     ];
 
-    private async Task EnsureChartOfAccountsAsync(CancellationToken ct)
+    /// <summary>
+    /// Seed the default chart of accounts for a tenant, skipping any account code the
+    /// tenant already has. Entities are added to the context but NOT saved — the caller
+    /// owns the transaction. Without these accounts <c>LedgerPoster</c> silently posts
+    /// nothing (it bails when "4000"/"2200" are missing), so a brand-new tenant would
+    /// take sales with no GL trail at all.
+    /// </summary>
+    public static void SeedDefaultChartOfAccounts(AppDbContext db, Guid tenantId, IEnumerable<string>? existingCodes = null)
     {
-        var existingCodes = await db.Accounts.IgnoreQueryFilters()
-            .Where(a => a.TenantId == DemoTenantId)
-            .Select(a => a.Code).ToListAsync(ct);
+        var have = existingCodes is null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(existingCodes, StringComparer.OrdinalIgnoreCase);
 
-        var added = false;
         foreach (var seed in DefaultChartOfAccounts)
         {
-            if (existingCodes.Contains(seed.Code)) continue;
+            if (!have.Add(seed.Code)) continue;
             db.Accounts.Add(new Account(
-                Guid.NewGuid(), DemoTenantId, seed.Code, seed.Name, seed.Class,
+                Guid.NewGuid(), tenantId, seed.Code, seed.Name, seed.Class,
                 isSystem: true, isCashOrBank: seed.IsCashOrBank));
-            added = true;
+        }
+    }
+
+    /// <summary>
+    /// Self-healing pass over *every* tenant, not just Demo: tenants created through the
+    /// platform console before these defaults existed would otherwise be left without a
+    /// chart of accounts (no GL postings) or units (can't create products).
+    /// </summary>
+    private async Task EnsureTenantDefaultsAsync(CancellationToken ct)
+    {
+        var tenantIds = await db.Tenants.IgnoreQueryFilters().Select(t => t.Id).ToListAsync(ct);
+
+        var codesByTenant = (await db.Accounts.IgnoreQueryFilters()
+                .Select(a => new { a.TenantId, a.Code }).ToListAsync(ct))
+            .GroupBy(x => x.TenantId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Code).ToList());
+
+        var tenantsWithUnits = (await db.UnitGroups.IgnoreQueryFilters()
+            .Select(g => g.TenantId).Distinct().ToListAsync(ct)).ToHashSet();
+
+        foreach (var tenantId in tenantIds)
+        {
+            SeedDefaultChartOfAccounts(db, tenantId, codesByTenant.GetValueOrDefault(tenantId));
+
+            if (!tenantsWithUnits.Contains(tenantId))
+                SeedDefaultUnitGroups(db, tenantId);
         }
 
-        if (added)
+        var accounts = db.ChangeTracker.Entries<Account>().Count(e => e.State == EntityState.Added);
+        var unitGroups = db.ChangeTracker.Entries<UnitGroup>().Count(e => e.State == EntityState.Added);
+
+        if (accounts > 0 || unitGroups > 0)
         {
             await db.SaveChangesAsync(ct);
-            logger.LogInformation("Seeded default chart of accounts ({Count} accounts).", DefaultChartOfAccounts.Length);
+            logger.LogInformation(
+                "Backfilled tenant defaults: {Accounts} accounts, {UnitGroups} unit groups.",
+                accounts, unitGroups);
         }
+    }
+
+    /// <summary>
+    /// Every location carries a platform support account (see
+    /// <c>IIdentityService.ProvisionLocationUsersAsync</c>). Locations created before that
+    /// rule existed have none, which leaves the Manage Location page empty and quick-login
+    /// with nobody to sign in as — so back-fill them here. The store admin can't be
+    /// back-filled: that's a real person whose address only the operator knows.
+    /// </summary>
+    private async Task EnsureLocationSupportUsersAsync(CancellationToken ct)
+    {
+        var branches = await db.Branches.IgnoreQueryFilters().AsNoTracking()
+            .Join(db.Tenants, b => b.TenantId, t => t.Id,
+                (b, t) => new { b.Id, b.TenantId, b.Name, b.Code, t.Slug })
+            .ToListAsync(ct);
+
+        var created = 0;
+        foreach (var b in branches)
+        {
+            var (_, _, password) = await identity.EnsureLocationSupportUserAsync(
+                b.TenantId, b.Slug, b.Id, b.Name, b.Code, ct);
+            if (password is not null) created++;
+        }
+
+        if (created > 0)
+            logger.LogInformation("Provisioned {Count} missing location support account(s).", created);
     }
 
     private async Task EnsureRolesAsync()
@@ -245,6 +309,23 @@ public sealed class DbInitializer(
             ("LTR", "Litre",      1000m)
         ])
     ];
+
+    /// <summary>
+    /// Seed the default unit groups + units (Count/Mass/Volume, incl. PCS) for a tenant.
+    /// Entities are added to the context but NOT saved — the caller owns the transaction.
+    /// Intended for brand-new tenants that have no unit groups yet; without this a new
+    /// tenant cannot create products (there'd be no units to pick).
+    /// </summary>
+    public static void SeedDefaultUnitGroups(AppDbContext db, Guid tenantId)
+    {
+        foreach (var seedGroup in DefaultUnitGroups)
+        {
+            var group = new UnitGroup(Guid.NewGuid(), tenantId, seedGroup.Name);
+            db.UnitGroups.Add(group);
+            foreach (var (code, name, factor) in seedGroup.Units)
+                db.Units.Add(new Unit(Guid.NewGuid(), tenantId, group.Id, code, name, factor));
+        }
+    }
 
     private async Task EnsureCatalogSeedAsync(CancellationToken ct)
     {

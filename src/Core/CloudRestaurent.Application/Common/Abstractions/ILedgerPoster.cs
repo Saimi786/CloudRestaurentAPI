@@ -37,4 +37,10 @@ public interface ILedgerPoster
     /// Post a supplier bill payment: debit AP, credit Cash/Bank by method. Idempotent per paymentId.
     /// </summary>
     Task PostSupplierBillPaymentAsync(Guid tenantId, Guid paymentId, CancellationToken ct);
+
+    /// <summary>
+    /// Post money collected from a customer: debit Cash/Bank by method, credit Accounts
+    /// Receivable. Idempotent per contactPaymentId.
+    /// </summary>
+    Task PostContactReceiptAsync(Guid tenantId, Guid contactPaymentId, CancellationToken ct);
 }

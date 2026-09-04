@@ -34,7 +34,11 @@ public sealed record BusinessSettingsDto(
     string ExpensePrefix,
     string CustomerPrefix,
     // POS
-    bool PosShowStockLevel);
+    bool PosShowStockLevel,
+    // Printers
+    string? Kot1PrinterName,
+    string? Kot2PrinterName,
+    string? ReceiptPrinterName);
 
 public sealed record GetBusinessSettingsQuery : IRequest<BusinessSettingsDto>;
 
@@ -60,7 +64,10 @@ public sealed record UpdateBusinessSettingsCommand(
     string PurchasePrefix,
     string ExpensePrefix,
     string CustomerPrefix,
-    bool PosShowStockLevel) : IRequest<BusinessSettingsDto>;
+    bool PosShowStockLevel,
+    string? Kot1PrinterName,
+    string? Kot2PrinterName,
+    string? ReceiptPrinterName) : IRequest<BusinessSettingsDto>;
 
 public sealed class UpdateBusinessSettingsValidator : AbstractValidator<UpdateBusinessSettingsCommand>
 {
@@ -85,6 +92,9 @@ public sealed class UpdateBusinessSettingsValidator : AbstractValidator<UpdateBu
         RuleFor(x => x.PurchasePrefix).NotEmpty().MaximumLength(8);
         RuleFor(x => x.ExpensePrefix).NotEmpty().MaximumLength(8);
         RuleFor(x => x.CustomerPrefix).NotEmpty().MaximumLength(8);
+        RuleFor(x => x.Kot1PrinterName).MaximumLength(100);
+        RuleFor(x => x.Kot2PrinterName).MaximumLength(100);
+        RuleFor(x => x.ReceiptPrinterName).MaximumLength(100);
     }
 }
 
@@ -124,7 +134,8 @@ public sealed class GetBusinessSettingsHandler(IAppDbContext db, ITenantContext 
             s.RewardPointsMinRedeem, s.RewardPointsMaxRedeem,
             s.RewardPointsExpiryPeriod, (int)s.RewardPointsExpiryUnit,
             s.SalesPrefix, s.PurchasePrefix, s.ExpensePrefix, s.CustomerPrefix,
-            s.PosShowStockLevel);
+            s.PosShowStockLevel,
+            s.Kot1PrinterName, s.Kot2PrinterName, s.ReceiptPrinterName);
 }
 
 public sealed class UpdateBusinessSettingsHandler(IAppDbContext db, ITenantContext tenant)
@@ -148,6 +159,7 @@ public sealed class UpdateBusinessSettingsHandler(IAppDbContext db, ITenantConte
             req.RewardPointsExpiryPeriod, (RewardPointsExpiryUnit)req.RewardPointsExpiryUnit);
         s.UpdatePrefixes(req.SalesPrefix, req.PurchasePrefix, req.ExpensePrefix, req.CustomerPrefix);
         s.UpdatePos(req.PosShowStockLevel);
+        s.UpdatePrinters(req.Kot1PrinterName, req.Kot2PrinterName, req.ReceiptPrinterName);
 
         await db.SaveChangesAsync(ct);
         return GetBusinessSettingsHandler.ToDto(s);

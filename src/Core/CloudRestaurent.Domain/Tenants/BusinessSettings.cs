@@ -63,6 +63,15 @@ public class BusinessSettings : AuditableEntity<Guid>, ITenantScoped
     // ---- POS behavior toggles ----
     public bool PosShowStockLevel { get; private set; } = true;
 
+    // ---- Printers ----
+    // Store OS / network printer names (or any other identifier the cashier's print
+    // bridge understands). Three slots — two kitchen printers and the front receipt
+    // printer. Null/empty means "not configured", and the POS falls back to the
+    // default printer.
+    public string? Kot1PrinterName { get; private set; }
+    public string? Kot2PrinterName { get; private set; }
+    public string? ReceiptPrinterName { get; private set; }
+
     private BusinessSettings() { }
 
     public BusinessSettings(Guid id, Guid tenantId)
@@ -128,6 +137,19 @@ public class BusinessSettings : AuditableEntity<Guid>, ITenantScoped
     }
 
     public void UpdatePos(bool showStockLevel) => PosShowStockLevel = showStockLevel;
+
+    public void UpdatePrinters(string? kot1, string? kot2, string? receipt)
+    {
+        Kot1PrinterName = Trim(kot1);
+        Kot2PrinterName = Trim(kot2);
+        ReceiptPrinterName = Trim(receipt);
+
+        static string? Trim(string? v)
+        {
+            var t = v?.Trim();
+            return string.IsNullOrEmpty(t) ? null : t;
+        }
+    }
 
     private static string NormalizePrefix(string? raw, string fallback)
     {

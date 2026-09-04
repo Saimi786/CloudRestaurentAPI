@@ -2,6 +2,8 @@ using System.Text.Json;
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Modules;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 using CloudRestaurent.Modules.Catalog.Domain;
 using CloudRestaurent.Modules.Catalog.Domain.Modifiers;
 using CloudRestaurent.Modules.Catalog.Domain.Recipes;
@@ -64,6 +66,7 @@ public class AppDbContext(
     public DbSet<Unit> Units => Set<Unit>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ComboComponent> ComboComponents => Set<ComboComponent>();
+    public DbSet<ProductBranch> ProductBranches => Set<ProductBranch>();
     public DbSet<Recipe> Recipes => Set<Recipe>();
     public DbSet<RecipeIngredient> RecipeIngredients => Set<RecipeIngredient>();
     public DbSet<ModifierGroup> ModifierGroups => Set<ModifierGroup>();
@@ -81,6 +84,7 @@ public class AppDbContext(
     public DbSet<RestaurantTable> RestaurantTables => Set<RestaurantTable>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<CustomerGroup> CustomerGroups => Set<CustomerGroup>();
+    public DbSet<ContactPayment> ContactPayments => Set<ContactPayment>();
     public DbSet<PriceRule> PriceRules => Set<PriceRule>();
     public DbSet<MixMatchGroup> MixMatchGroups => Set<MixMatchGroup>();
     public DbSet<MixMatchProduct> MixMatchProducts => Set<MixMatchProduct>();
@@ -144,6 +148,11 @@ public class AppDbContext(
         modelBuilder.Entity<TEntity>().HasQueryFilter(e => e.TenantId == _tenantContext.TenantId);
         modelBuilder.Entity<TEntity>().HasIndex(nameof(ITenantScoped.TenantId));
     }
+
+    public async Task<IDbContextTransaction?> BeginTransactionAsync(CancellationToken cancellationToken = default)
+        => Database.CurrentTransaction is null
+            ? await Database.BeginTransactionAsync(cancellationToken)
+            : null;
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -220,31 +229,60 @@ public class AppDbContext(
 
     private static string SerializeCurrentValues(EntityEntry entry)
     {
-        var dict = entry.CurrentValues.Properties
-            .ToDictionary(p => p.Name, p => entry.CurrentValues[p]);
+        var dict = BuildAuditDictionary(
+            entry.CurrentValues.Properties, p => entry.CurrentValues[p]);
         return JsonSerializer.Serialize(dict, AuditJson);
     }
 
     private static string SerializeOriginalValues(EntityEntry entry)
     {
-        var dict = entry.OriginalValues.Properties
-            .ToDictionary(p => p.Name, p => entry.OriginalValues[p]);
+        var dict = BuildAuditDictionary(
+            entry.OriginalValues.Properties, p => entry.OriginalValues[p]);
         return JsonSerializer.Serialize(dict, AuditJson);
     }
 
     private static string SerializeChangedOriginal(EntityEntry entry)
     {
-        var dict = entry.Properties
-            .Where(p => p.IsModified)
-            .ToDictionary(p => p.Metadata.Name, p => p.OriginalValue);
+        var dict = BuildAuditDictionary(
+            entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata),
+            p => entry.Property(p.Name).OriginalValue);
         return JsonSerializer.Serialize(dict, AuditJson);
     }
 
     private static string SerializeChangedCurrent(EntityEntry entry)
     {
-        var dict = entry.Properties
-            .Where(p => p.IsModified)
-            .ToDictionary(p => p.Metadata.Name, p => p.CurrentValue);
+        var dict = BuildAuditDictionary(
+            entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata),
+            p => entry.Property(p.Name).CurrentValue);
         return JsonSerializer.Serialize(dict, AuditJson);
+    }
+
+    /// <summary>
+    /// Flatten an entity's properties into an audit payload.
+    ///
+    /// Complex properties are the trap here: <c>CurrentValues.Properties</c> includes the
+    /// members *inside* them, and every <see cref="Money"/> contributes a member called
+    /// "Amount". A Contact carries three of them (opening balance, current balance, credit
+    /// limit), so keying by the bare name threw "An item with the same key has already been
+    /// added: Amount" and took the whole save down with a 500. Qualify by the owning complex
+    /// property — <c>OpeningBalance.Amount</c> — and suffix anything that still collides, so
+    /// auditing can never be the reason a write fails.
+    /// </summary>
+    private static Dictionary<string, object?> BuildAuditDictionary(
+        IEnumerable<IProperty> properties, Func<IProperty, object?> read)
+    {
+        var dict = new Dictionary<string, object?>();
+        foreach (var p in properties)
+        {
+            var name = p.DeclaringType is IComplexType ct
+                ? $"{ct.ComplexProperty.Name}.{p.Name}"
+                : p.Name;
+
+            var key = name;
+            for (var i = 2; dict.ContainsKey(key); i++) key = $"{name}#{i}";
+
+            dict[key] = read(p);
+        }
+        return dict;
     }
 }
