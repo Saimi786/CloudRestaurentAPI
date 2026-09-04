@@ -3,7 +3,15 @@ using CloudRestaurent.Domain.Common;
 namespace CloudRestaurent.Modules.Inventory.Domain;
 
 public enum SupplierBillStatus { Open = 0, PartiallyPaid = 1, Paid = 2, Cancelled = 3 }
-public enum SupplierBillPaymentMethod { Cash = 0, Card = 1, BankTransfer = 2, Wallet = 3 }
+public enum SupplierBillPaymentMethod
+{
+    Cash = 0, Card = 1, BankTransfer = 2, Wallet = 3,
+    /// <summary>
+    /// Settled by returning goods rather than by paying. Kept distinct so a bill cleared
+    /// by a credit note is never mistaken for cash out of the drawer.
+    /// </summary>
+    CreditNote = 4
+}
 
 /// <summary>
 /// Three-way match outcome between PO ordered qty × cost, GRN received qty × cost, and the

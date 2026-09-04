@@ -47,6 +47,7 @@ public sealed record ProductStockHistoryDto(
     decimal TotalSold,
     decimal TotalWasted,
     decimal TotalTransferredOut,
+    decimal TotalPurchaseReturned,
     decimal TotalAdjustedOut,
     /// <summary>The live balance from StockBalance, not a sum of history.</summary>
     decimal CurrentStock,
@@ -144,6 +145,7 @@ public sealed class GetProductStockHistoryHandler(IAppDbContext db, ICurrentUser
             SumIn(StockMovementType.Sale),
             SumIn(StockMovementType.Wastage),
             SumIn(StockMovementType.TransferOut),
+            SumIn(StockMovementType.PurchaseReturn),
             Math.Abs(adjustments.Where(a => a.QuantityInProductUnit < 0).Sum(a => a.QuantityInProductUnit)),
             currentStock,
             history);

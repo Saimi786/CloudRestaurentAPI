@@ -39,6 +39,15 @@ public interface ILedgerPoster
     Task PostSupplierBillPaymentAsync(Guid tenantId, Guid paymentId, CancellationToken ct);
 
     /// <summary>
+    /// Goods sent back to a supplier: the exact reverse of a goods receipt — the payable
+    /// falls and inventory falls with it. No cash account is touched, because a return
+    /// settles as credit rather than as money leaving the drawer.
+    /// </summary>
+    Task PostPurchaseReturnAsync(
+        Guid tenantId, Guid purchaseReturnId, decimal value, string currency,
+        DateTimeOffset operationDate, CancellationToken ct);
+
+    /// <summary>
     /// Post money collected from a customer: debit Cash/Bank by method, credit Accounts
     /// Receivable. Idempotent per contactPaymentId.
     /// </summary>

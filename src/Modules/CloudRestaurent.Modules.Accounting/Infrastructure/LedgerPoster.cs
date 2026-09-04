@@ -196,6 +196,30 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task PostPurchaseReturnAsync(
+        Guid tenantId, Guid purchaseReturnId, decimal value, string currency,
+        DateTimeOffset operationDate, CancellationToken ct)
+    {
+        var batchId = $"PRET-{purchaseReturnId:N}";
+        if (await db.Set<AccountTransaction>().AnyAsync(t => t.BatchId == batchId, ct)) return;
+        if (value <= 0) return;
+
+        var accounts = await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct);
+        var byCode = accounts.ToDictionary(a => a.Code);
+        var inventory = byCode.GetValueOrDefault("1200");
+        var ap = byCode.GetValueOrDefault("2100");
+        if (inventory is null || ap is null) return;
+
+        db.Set<AccountTransaction>().Add(new AccountTransaction(
+            Guid.NewGuid(), tenantId, ap.Id, LedgerSide.Debit,
+            value, currency, "PurchaseReturn", purchaseReturnId,
+            "AP reduced by goods returned", batchId, operationDate));
+        db.Set<AccountTransaction>().Add(new AccountTransaction(
+            Guid.NewGuid(), tenantId, inventory.Id, LedgerSide.Credit,
+            value, currency, "PurchaseReturn", purchaseReturnId,
+            "Inventory returned to supplier", batchId, operationDate));
+    }
+
     public async Task PostGoodsReceiptAsync(
         Guid tenantId, Guid purchaseOrderId, Guid grnBatchId, decimal value, string currency,
         DateTimeOffset operationDate, CancellationToken ct)

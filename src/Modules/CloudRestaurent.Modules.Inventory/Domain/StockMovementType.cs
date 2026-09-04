@@ -8,7 +8,8 @@ public enum StockMovementType
     Sale = 3,        // sold via POS — stock out (reserved; POS not implemented yet)
     TransferIn = 4,  // received from another branch (reserved)
     TransferOut = 5, // sent to another branch (reserved)
-    SaleReturn = 6   // customer brought it back and it went on the shelf again — stock in
+    SaleReturn = 6,     // customer brought it back and it went on the shelf again — stock in
+    PurchaseReturn = 7  // sent back to the supplier — stock out
 }
 
 public static class StockMovementTypeExtensions
@@ -25,6 +26,7 @@ public static class StockMovementTypeExtensions
         StockMovementType.TransferIn =>  1,
         StockMovementType.TransferOut => -1,
         StockMovementType.SaleReturn =>  1,
+        StockMovementType.PurchaseReturn => -1,
         StockMovementType.Adjustment => 0,
         _ => 0
     };
