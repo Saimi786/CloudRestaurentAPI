@@ -30,6 +30,7 @@ public sealed class UpdateRecipeValidator : AbstractValidator<UpdateRecipeComman
             i.RuleFor(x => x.IngredientProductId).NotEmpty();
             i.RuleFor(x => x.UnitId).NotEmpty();
             i.RuleFor(x => x.Quantity).GreaterThan(0);
+            i.RuleFor(x => x.YieldPercent).GreaterThan(0).LessThanOrEqualTo(100);
             i.RuleFor(x => x.Notes).MaximumLength(500);
         });
         RuleForEach(x => x.Steps!).ChildRules(s =>
@@ -40,7 +41,8 @@ public sealed class UpdateRecipeValidator : AbstractValidator<UpdateRecipeComman
     }
 }
 
-public sealed class UpdateRecipeHandler(IAppDbContext db) : IRequestHandler<UpdateRecipeCommand, RecipeDto>
+public sealed class UpdateRecipeHandler(IAppDbContext db, RecipeCostCalculator costing)
+    : IRequestHandler<UpdateRecipeCommand, RecipeDto>
 {
     public async Task<RecipeDto> Handle(UpdateRecipeCommand request, CancellationToken ct)
     {
@@ -70,6 +72,6 @@ public sealed class UpdateRecipeHandler(IAppDbContext db) : IRequestHandler<Upda
 
         await db.SaveChangesAsync(ct);
 
-        return await GetRecipeByIdHandler.BuildDtoAsync(db, recipe, ct);
+        return await GetRecipeByIdHandler.BuildDtoAsync(db, recipe, costing, ct);
     }
 }

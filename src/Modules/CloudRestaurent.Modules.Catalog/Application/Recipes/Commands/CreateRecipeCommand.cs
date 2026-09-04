@@ -31,6 +31,7 @@ public sealed class CreateRecipeValidator : AbstractValidator<CreateRecipeComman
             i.RuleFor(x => x.IngredientProductId).NotEmpty();
             i.RuleFor(x => x.UnitId).NotEmpty();
             i.RuleFor(x => x.Quantity).GreaterThan(0);
+            i.RuleFor(x => x.YieldPercent).GreaterThan(0).LessThanOrEqualTo(100);
             i.RuleFor(x => x.Notes).MaximumLength(500);
         });
         RuleForEach(x => x.Steps!).ChildRules(s =>
@@ -42,7 +43,8 @@ public sealed class CreateRecipeValidator : AbstractValidator<CreateRecipeComman
     }
 }
 
-public sealed class CreateRecipeHandler(IAppDbContext db, ITenantContext tenantContext)
+public sealed class CreateRecipeHandler(
+    IAppDbContext db, ITenantContext tenantContext, RecipeCostCalculator costing)
     : IRequestHandler<CreateRecipeCommand, RecipeDto>
 {
     public async Task<RecipeDto> Handle(CreateRecipeCommand request, CancellationToken ct)
@@ -79,6 +81,6 @@ public sealed class CreateRecipeHandler(IAppDbContext db, ITenantContext tenantC
         db.Set<Recipe>().Add(recipe);
         await db.SaveChangesAsync(ct);
 
-        return await GetRecipeByIdHandler.BuildDtoAsync(db, recipe, ct);
+        return await GetRecipeByIdHandler.BuildDtoAsync(db, recipe, costing, ct);
     }
 }

@@ -101,7 +101,7 @@ public sealed class SetComboComponentsHandler(IAppDbContext db, ITenantContext t
         return request.Components.Select(input =>
         {
             var c = byId[input.ComponentProductId];
-            return new ComboComponentDto(Guid.Empty, c.Id, c.Sku, c.Name, input.Quantity);
+            return new ComboComponentDto(Guid.Empty, c.Id, c.Sku ?? "", c.Name, input.Quantity);
         }).ToList();
     }
 }
@@ -118,7 +118,7 @@ public sealed class GetComboComponentsHandler(IAppDbContext db)
             join p in db.Set<Product>().AsNoTracking() on cc.ComponentProductId equals p.Id
             where cc.ParentProductId == request.ParentProductId
             orderby p.Name
-            select new ComboComponentDto(cc.Id, p.Id, p.Sku, p.Name, cc.Quantity))
+            select new ComboComponentDto(cc.Id, p.Id, p.Sku ?? "", p.Name, cc.Quantity))
             .ToListAsync(ct);
     }
 }

@@ -9,9 +9,15 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
     public void Configure(EntityTypeBuilder<Product> builder)
     {
         builder.ToTable("Products");
+
+        // Defaults to true at the database level, not just in the C# constructor: a
+        // migration adding this column must leave every existing product sold
+        // everywhere, or the whole catalogue would vanish from every branch at once.
+        builder.Property(p => p.IsAvailableAtAllBranches)
+            .HasDefaultValue(true);
         builder.HasKey(p => p.Id);
 
-        builder.Property(p => p.Sku).HasMaxLength(50).IsRequired();
+        builder.Property(p => p.Sku).HasMaxLength(50);
         builder.Property(p => p.Name).HasMaxLength(200).IsRequired();
         builder.Property(p => p.Description).HasMaxLength(2000);
         builder.Property(p => p.Barcode).HasMaxLength(100);
@@ -21,7 +27,16 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(p => p.Weight).HasPrecision(18, 4);
         builder.Property(p => p.Type).HasConversion<int>();
 
-        builder.HasIndex(p => new { p.TenantId, p.Sku }).IsUnique();
+        // Defaults true so the migration back-fills every existing product as
+        // "sellable at zero stock" — turning the block on for everyone at once would
+        // stop sales mid-service.
+        builder.Property(p => p.AllowNegativeStock).HasDefaultValue(true);
+
+        // Filtered: SKU is optional, so many products may have none — but any SKU that
+        // does exist must be unique within the tenant. Without the filter, SQL Server would
+        // treat a second NULL as a duplicate.
+        builder.HasIndex(p => new { p.TenantId, p.Sku }).IsUnique()
+            .HasFilter("[Sku] IS NOT NULL");
         builder.HasIndex(p => p.Barcode);
         builder.HasIndex(p => p.CategoryId);
         builder.HasIndex(p => p.UnitId);

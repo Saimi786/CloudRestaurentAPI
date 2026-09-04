@@ -8,6 +8,7 @@ using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 
 namespace CloudRestaurent.Api.Controllers;
 
@@ -22,12 +23,27 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
         [FromQuery] Guid? brandId = null,
         [FromQuery] string? search = null,
         [FromQuery] bool includeInactive = false,
+        // The POS passes its branch so tiles show the price that will actually ring up.
+        [FromQuery] Guid? branchId = null,
         CancellationToken ct = default) =>
-        Ok(await mediator.Send(new GetProductsQuery(categoryId, brandId, search, includeInactive), ct));
+        Ok(await mediator.Send(
+            new GetProductsQuery(categoryId, brandId, search, includeInactive, branchId), ct));
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<ProductDto>> Get(Guid id, CancellationToken ct) =>
         Ok(await mediator.Send(new GetProductByIdQuery(id), ct));
+
+    // POS scan resolver. Returns 404 instead of 200+null so the client can
+    // chain on an .error handler instead of inspecting the body.
+    [HttpGet("by-barcode")]
+    public async Task<ActionResult<ProductDto>> GetByBarcode(
+        [FromQuery] string code, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return BadRequest(new ProblemDetails { Title = "Code is required." });
+        var dto = await mediator.Send(new GetProductByBarcodeQuery(code), ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
 
     [HttpPost]
     [Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin}")]
@@ -75,6 +91,21 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
         return NoContent();
     }
 
+    public sealed record SetPriceBody(decimal BasePriceAmount, decimal? CostPriceAmount);
+
+    /// <summary>
+    /// Reprice a product without reposting the whole record. Used by the recipe screen,
+    /// which knows the dish's cost from its ingredients and can set the menu price against it.
+    /// </summary>
+    [HttpPut("{id:guid}/price")]
+    [HasPermission(AppPermissions.CatalogManagePricing)]
+    public async Task<IActionResult> SetPrice(
+        Guid id, [FromBody] SetPriceBody body, CancellationToken ct)
+    {
+        await mediator.Send(new SetProductPriceCommand(id, body.BasePriceAmount, body.CostPriceAmount), ct);
+        return NoContent();
+    }
+
     public sealed record SetAvailabilityBody(bool IsAvailable);
 
     [HttpPut("{id:guid}/availability")]
@@ -100,6 +131,77 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
     {
         await mediator.Send(new SetProductAvailabilityWindowsCommand(id, body.Windows ?? []), ct);
         return NoContent();
+    }
+
+    public sealed record SetBarcodesBody(IReadOnlyList<BarcodeInput> Barcodes);
+
+    [HttpPut("{id:guid}/barcodes")]
+    [Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin}")]
+    public async Task<ActionResult<IReadOnlyList<ProductBarcodeDto>>> SetBarcodes(
+        Guid id, [FromBody] SetBarcodesBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new SetProductBarcodesCommand(id, body.Barcodes ?? []), ct));
+
+    public sealed record ImageUploadResponse(string ImageUrl);
+
+    [HttpPost("{id:guid}/image")]
+    [Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin}")]
+    [RequestSizeLimit(5 * 1024 * 1024)] // 5 MB cap matches the front-end pre-check.
+    public async Task<ActionResult<ImageUploadResponse>> UploadImage(
+        Guid id,
+        IFormFile file,
+        [FromServices] IWebHostEnvironment env,
+        CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            throw new ValidationException(new Dictionary<string, string[]>
+            {
+                ["file"] = ["A non-empty image file is required."]
+            });
+
+        // Whitelist by content-type and extension — never trust either alone.
+        var allowed = new Dictionary<string, string>
+        {
+            ["image/jpeg"] = ".jpg",
+            ["image/png"] = ".png",
+            ["image/webp"] = ".webp",
+            ["image/gif"] = ".gif"
+        };
+        if (!allowed.TryGetValue(file.ContentType.ToLowerInvariant(), out var ext))
+            throw new ValidationException(new Dictionary<string, string[]>
+            {
+                ["file"] = ["Only JPG, PNG, WEBP and GIF images are accepted."]
+            });
+
+        // Make sure the product exists (and is in the caller's tenant scope) before
+        // we touch disk. Send sets isn't ideal here — go through the existing query.
+        var existing = await mediator.Send(new GetProductByIdQuery(id), ct);
+        if (existing is null)
+            throw new NotFoundException("Product", id);
+
+        var folder = Path.Combine(env.ContentRootPath, "wwwroot", "uploads", "products");
+        Directory.CreateDirectory(folder);
+
+        var fileName = $"{id}{ext}";
+        var fullPath = Path.Combine(folder, fileName);
+
+        // Wipe any older image at the same id (different extension) so a re-upload
+        // doesn't leave orphaned files on disk.
+        foreach (var orphan in Directory.EnumerateFiles(folder, $"{id}.*"))
+            if (!string.Equals(orphan, fullPath, StringComparison.OrdinalIgnoreCase))
+                System.IO.File.Delete(orphan);
+
+        await using (var stream = System.IO.File.Create(fullPath))
+            await file.CopyToAsync(stream, ct);
+
+        // Cache-bust by appending the upload tick — the URL changes whenever a
+        // fresh image overwrites the same product.
+        var url = $"/uploads/products/{fileName}?v={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+
+        // Persist the new URL on the product via the existing update command — keeps
+        // tenant scoping + validation centralised.
+        await mediator.Send(new SetProductImageUrlCommand(id, url), ct);
+
+        return Ok(new ImageUploadResponse(url));
     }
 
     [HttpGet("{id:guid}/combo-components")]

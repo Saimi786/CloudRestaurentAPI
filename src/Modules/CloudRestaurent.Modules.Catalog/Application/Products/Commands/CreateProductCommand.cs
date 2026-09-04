@@ -1,5 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
+using CloudRestaurent.Modules.Catalog.Application.Products.Common;
 using CloudRestaurent.Modules.Catalog.Application.Products.Dtos;
 using CloudRestaurent.Domain.Common;
 using FluentValidation;
@@ -19,7 +20,7 @@ public sealed record CreateProductCommand(
     Guid UnitId,
     Guid? BrandId,
     Guid? TaxRateId,
-    string Sku,
+    string? Sku,
     string Name,
     string? Description,
     string? Barcode,
@@ -35,7 +36,14 @@ public sealed record CreateProductCommand(
     bool IsTaxable = true,
     bool IsSold = true,
     bool IsPurchased = true,
-    bool IsStockTracked = false) : IRequest<ProductDto>;
+    bool IsStockTracked = false,
+    bool MergeItem = true,
+    bool AllowNegativeStock = true,
+    bool PrintOnKot1 = false,
+    bool PrintOnKot2 = false,
+    /// <summary>False restricts the product to <paramref name="BranchIds"/>.</summary>
+    bool AvailableAtAllBranches = true,
+    IReadOnlyList<Guid>? BranchIds = null) : IRequest<ProductDto>;
 
 public sealed class CreateProductValidator : AbstractValidator<CreateProductCommand>
 {
@@ -43,7 +51,8 @@ public sealed class CreateProductValidator : AbstractValidator<CreateProductComm
     {
         RuleFor(x => x.CategoryId).NotEmpty();
         RuleFor(x => x.UnitId).NotEmpty();
-        RuleFor(x => x.Sku).NotEmpty().MaximumLength(50);
+        // SKU is optional — blank means the business doesn't code this product.
+        RuleFor(x => x.Sku).MaximumLength(50);
         RuleFor(x => x.Name).NotEmpty().MaximumLength(200);
         RuleFor(x => x.Description).MaximumLength(2000);
         RuleFor(x => x.Barcode).MaximumLength(100);
@@ -76,20 +85,23 @@ public sealed class CreateProductHandler(IAppDbContext db, ITenantContext tenant
             throw new NotFoundException("Brand", bid);
         if (request.TaxRateId is { } trid && !await db.Set<TaxRate>().AnyAsync(t => t.Id == trid, ct))
             throw new NotFoundException("TaxRate", trid);
-        if (await db.Set<Product>().AnyAsync(p => p.Sku == request.Sku, ct))
-            throw new ConflictException($"A product with SKU '{request.Sku}' already exists.");
+        // Normalize blank to null so "" and "   " don't collide with each other in the
+        // filtered unique index.
+        var sku = string.IsNullOrWhiteSpace(request.Sku) ? null : request.Sku.Trim();
+        if (sku is not null && await db.Set<Product>().AnyAsync(p => p.Sku == sku, ct))
+            throw new ConflictException($"A product with SKU '{sku}' already exists.");
 
         var product = new Product(
             id: Guid.NewGuid(),
             tenantId: tenantId,
             categoryId: request.CategoryId,
             unitId: request.UnitId,
-            sku: request.Sku,
+            sku: sku,
             name: request.Name,
             basePrice: new Money(request.BasePriceAmount, request.BasePriceCurrency));
 
         product.Update(
-            request.CategoryId, request.UnitId, request.Sku, request.Name,
+            request.CategoryId, request.UnitId, sku, request.Name,
             request.Description, request.Barcode,
             new Money(request.BasePriceAmount, request.BasePriceCurrency),
             request.IsStockTracked);
@@ -103,6 +115,9 @@ public sealed class CreateProductHandler(IAppDbContext db, ITenantContext tenant
         product.SetWeight(request.Weight);
         product.SetTaxable(request.IsTaxable);
         product.SetSoldPurchased(request.IsSold, request.IsPurchased);
+        product.SetMergeItem(request.MergeItem);
+        product.SetAllowNegativeStock(request.AllowNegativeStock);
+        product.SetKotPrinters(request.PrintOnKot1, request.PrintOnKot2);
 
         if (request.CostPriceAmount.HasValue && !string.IsNullOrEmpty(request.CostPriceCurrency))
             product.SetCostPrice(new Money(request.CostPriceAmount.Value, request.CostPriceCurrency));
@@ -115,10 +130,21 @@ public sealed class CreateProductHandler(IAppDbContext db, ITenantContext tenant
             entry.Property("CostPriceAmount").CurrentValue = cp.Amount;
             entry.Property("CostPriceCurrency").CurrentValue = cp.Currency;
         }
+        // Restrict to specific outlets when asked. Default stays "sold everywhere", so
+        // nothing in an existing catalogue changes behaviour.
+        await ProductBranchWriter.ApplyAsync(
+            db, product,
+            tenantContext.TenantId ?? throw new UnauthorizedException("No tenant in current context."),
+            request.AvailableAtAllBranches, request.BranchIds, ct);
+
 
         await db.SaveChangesAsync(ct);
 
-        return BuildDto(product, entry);
+        return BuildDto(product, entry) with
+        {
+            IsAvailableAtAllBranches = request.AvailableAtAllBranches,
+            BranchIds = request.AvailableAtAllBranches ? [] : (request.BranchIds ?? []).ToList()
+        };
     }
 
     private static ProductDto BuildDto(Product p, Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry<Product> entry)
@@ -133,6 +159,8 @@ public sealed class CreateProductHandler(IAppDbContext db, ITenantContext tenant
             (int)p.Type, p.Type.ToString(),
             p.ImageUrl, p.HsnCode, p.ReorderPoint, p.Weight,
             p.IsTaxable, p.IsSold, p.IsPurchased,
-            p.IsActive, p.IsAvailable, p.IsStockTracked);
+            p.IsActive, p.IsAvailable, p.IsStockTracked,
+            p.MergeItem, p.AllowNegativeStock, p.PrintOnKot1, p.PrintOnKot2,
+            Array.Empty<ProductBarcodeDto>());
     }
 }

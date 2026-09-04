@@ -13,7 +13,11 @@ public sealed class CatalogModule : IModuleInstaller
         Version: "1.0.0",
         Description: "Categories, products, units, modifiers, recipes");
 
-    public void RegisterServices(IServiceCollection services, IConfiguration configuration) { }
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration)
+    {
+        // Recipe costing is derived on every read rather than stored — see RecipeCostCalculator.
+        services.AddScoped<Application.Recipes.Common.RecipeCostCalculator>();
+    }
 
     public void ConfigureModel(ModelBuilder modelBuilder)
     {

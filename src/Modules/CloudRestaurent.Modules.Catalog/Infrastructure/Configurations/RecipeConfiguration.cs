@@ -53,6 +53,7 @@ public sealed class RecipeIngredientConfiguration : IEntityTypeConfiguration<Rec
         builder.HasKey(i => i.Id);
 
         builder.Property(i => i.Quantity).HasPrecision(18, 6).IsRequired();
+        builder.Property(i => i.YieldPercent).HasPrecision(5, 2).HasDefaultValue(100m);
         builder.Property(i => i.Notes).HasMaxLength(500);
 
         builder.HasIndex(i => i.RecipeId);

@@ -64,8 +64,10 @@ public sealed class ImportProductsHandler(IAppDbContext db, ITenantContext tenan
         var brands = await db.Set<Brand>().AsNoTracking()
             .Where(b => b.IsActive)
             .ToDictionaryAsync(b => b.Name, b => b.Id, StringComparer.OrdinalIgnoreCase, ct);
+        // Products without a SKU can't collide with an imported one, so they're skipped.
         var existingSkus = await db.Set<Product>().AsNoTracking()
-            .Select(p => p.Sku)
+            .Where(p => p.Sku != null)
+            .Select(p => p.Sku!)
             .ToListAsync(ct);
         var skuSet = new HashSet<string>(existingSkus, StringComparer.OrdinalIgnoreCase);
 

@@ -1,5 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
+using CloudRestaurent.Modules.Catalog.Application.Recipes.Common;
 using CloudRestaurent.Modules.Catalog.Application.Recipes.Dtos;
 using CloudRestaurent.Modules.Catalog.Domain.Recipes;
 using MediatR;
@@ -11,7 +12,7 @@ namespace CloudRestaurent.Modules.Catalog.Application.Recipes.Queries;
 
 public sealed record GetRecipeByIdQuery(Guid Id) : IRequest<RecipeDto>;
 
-public sealed class GetRecipeByIdHandler(IAppDbContext db)
+public sealed class GetRecipeByIdHandler(IAppDbContext db, RecipeCostCalculator costing)
     : IRequestHandler<GetRecipeByIdQuery, RecipeDto>
 {
     public async Task<RecipeDto> Handle(GetRecipeByIdQuery request, CancellationToken ct)
@@ -20,7 +21,7 @@ public sealed class GetRecipeByIdHandler(IAppDbContext db)
             .FirstOrDefaultAsync(r => r.Id == request.Id, ct)
             ?? throw new NotFoundException("Recipe", request.Id);
 
-        return await BuildDtoAsync(db, recipe, ct);
+        return await BuildDtoAsync(db, recipe, costing, ct);
     }
 
     /// <summary>
@@ -28,8 +29,13 @@ public sealed class GetRecipeByIdHandler(IAppDbContext db)
     /// the navigation collection being auto-included). Works for both freshly-fetched and
     /// just-saved Recipe instances.
     /// </summary>
-    internal static async Task<RecipeDto> BuildDtoAsync(IAppDbContext db, Recipe recipe, CancellationToken ct)
+    internal static async Task<RecipeDto> BuildDtoAsync(
+        IAppDbContext db, Recipe recipe, RecipeCostCalculator costing, CancellationToken ct)
     {
+        var costs = await costing.ComputeAsync([recipe.Id], ct);
+        var cost = costs.GetValueOrDefault(recipe.Id, RecipeCostCalculator.RecipeCost.Empty);
+        var costByIngredient = cost.Lines.ToDictionary(l => l.RecipeIngredientId);
+
         var product = await db.Set<Product>().AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == recipe.ProductId, ct)
             ?? throw new NotFoundException("Product", recipe.ProductId);
@@ -54,11 +60,14 @@ public sealed class GetRecipeByIdHandler(IAppDbContext db)
             {
                 var ip = ingredientProducts.GetValueOrDefault(i.IngredientProductId);
                 var u = units.GetValueOrDefault(i.UnitId);
+                var c = costByIngredient.GetValueOrDefault(i.Id);
                 return new RecipeIngredientDto(
                     i.Id, i.IngredientProductId,
                     ip?.Sku ?? "?", ip?.Name ?? "?",
                     i.UnitId, u?.Code ?? "?",
-                    i.Quantity, i.Notes);
+                    i.Quantity, i.YieldPercent, i.Notes,
+                    c?.QuantityPerPortion ?? 0m, c?.ProductUnitCode ?? "",
+                    c?.UnitCost ?? 0m, c?.LineCost ?? 0m, c?.PriceMissing ?? true);
             })
             .ToList();
 
@@ -69,7 +78,9 @@ public sealed class GetRecipeByIdHandler(IAppDbContext db)
             .ToListAsync(ct);
 
         return new RecipeDto(
-            recipe.Id, recipe.ProductId, product.Sku, product.Name,
-            recipe.Notes, recipe.BatchYield, recipe.IsActive, ingredientDtos, stepDtos);
+            recipe.Id, recipe.ProductId, product.Sku ?? "", product.Name,
+            recipe.Notes, recipe.BatchYield, recipe.IsActive, ingredientDtos, stepDtos,
+            cost.CostPerPortion, product.BasePrice.Amount, product.BasePrice.Currency,
+            cost.Complete);
     }
 }

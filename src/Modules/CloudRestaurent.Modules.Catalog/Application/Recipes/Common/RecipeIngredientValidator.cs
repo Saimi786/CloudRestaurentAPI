@@ -73,9 +73,17 @@ internal static class RecipeIngredientValidator
                 throw new BusinessRuleException(
                     $"Unit '{unit.Code}' is not in the same group as the ingredient '{product.Name}' unit '{productUnit.Code}'. Cannot convert.");
 
+            // Default yield% to 100 (no loss) when the client doesn't supply one —
+            // back-compat for callers that pre-date the field.
+            var yieldPercent = input.YieldPercent <= 0 ? 100m : input.YieldPercent;
+            if (yieldPercent > 100m)
+                throw new BusinessRuleException(
+                    $"Yield % for ingredient '{product.Name}' must be 100 or less.");
+
             built.Add(new RecipeIngredient(
                 Guid.NewGuid(), recipeId, input.IngredientProductId, input.UnitId, input.Quantity,
-                string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes!.Trim()));
+                string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes!.Trim(),
+                yieldPercent));
         }
 
         return built;

@@ -1,5 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
+using CloudRestaurent.Modules.Catalog.Application.Products.Common;
 using CloudRestaurent.Modules.Catalog.Application.Products.Dtos;
 using CloudRestaurent.Domain.Common;
 using FluentValidation;
@@ -20,7 +21,7 @@ public sealed record UpdateProductCommand(
     Guid UnitId,
     Guid? BrandId,
     Guid? TaxRateId,
-    string Sku,
+    string? Sku,
     string Name,
     string? Description,
     string? Barcode,
@@ -36,7 +37,14 @@ public sealed record UpdateProductCommand(
     bool IsTaxable = true,
     bool IsSold = true,
     bool IsPurchased = true,
-    bool IsStockTracked = false) : IRequest<ProductDto>;
+    bool IsStockTracked = false,
+    bool MergeItem = true,
+    bool AllowNegativeStock = true,
+    bool PrintOnKot1 = false,
+    bool PrintOnKot2 = false,
+    /// <summary>False restricts the product to <paramref name="BranchIds"/>.</summary>
+    bool AvailableAtAllBranches = true,
+    IReadOnlyList<Guid>? BranchIds = null) : IRequest<ProductDto>;
 
 public sealed class UpdateProductValidator : AbstractValidator<UpdateProductCommand>
 {
@@ -45,7 +53,8 @@ public sealed class UpdateProductValidator : AbstractValidator<UpdateProductComm
         RuleFor(x => x.Id).NotEmpty();
         RuleFor(x => x.CategoryId).NotEmpty();
         RuleFor(x => x.UnitId).NotEmpty();
-        RuleFor(x => x.Sku).NotEmpty().MaximumLength(50);
+        // SKU is optional — see CreateProductCommand.
+        RuleFor(x => x.Sku).MaximumLength(50);
         RuleFor(x => x.Name).NotEmpty().MaximumLength(200);
         RuleFor(x => x.Description).MaximumLength(2000);
         RuleFor(x => x.Barcode).MaximumLength(100);
@@ -61,7 +70,7 @@ public sealed class UpdateProductValidator : AbstractValidator<UpdateProductComm
     }
 }
 
-public sealed class UpdateProductHandler(IAppDbContext db) : IRequestHandler<UpdateProductCommand, ProductDto>
+public sealed class UpdateProductHandler(IAppDbContext db, ITenantContext tenantContext) : IRequestHandler<UpdateProductCommand, ProductDto>
 {
     public async Task<ProductDto> Handle(UpdateProductCommand request, CancellationToken ct)
     {
@@ -76,11 +85,13 @@ public sealed class UpdateProductHandler(IAppDbContext db) : IRequestHandler<Upd
             throw new NotFoundException("Brand", bid);
         if (request.TaxRateId is { } trid && !await db.Set<TaxRate>().AnyAsync(t => t.Id == trid, ct))
             throw new NotFoundException("TaxRate", trid);
-        if (await db.Set<Product>().AnyAsync(p => p.Id != request.Id && p.Sku == request.Sku, ct))
-            throw new ConflictException($"A product with SKU '{request.Sku}' already exists.");
+        var sku = string.IsNullOrWhiteSpace(request.Sku) ? null : request.Sku.Trim();
+        if (sku is not null &&
+            await db.Set<Product>().AnyAsync(p => p.Id != request.Id && p.Sku == sku, ct))
+            throw new ConflictException($"A product with SKU '{sku}' already exists.");
 
         product.Update(
-            request.CategoryId, request.UnitId, request.Sku, request.Name,
+            request.CategoryId, request.UnitId, sku, request.Name,
             request.Description, request.Barcode,
             new Money(request.BasePriceAmount, request.BasePriceCurrency),
             request.IsStockTracked);
@@ -94,6 +105,9 @@ public sealed class UpdateProductHandler(IAppDbContext db) : IRequestHandler<Upd
         product.SetWeight(request.Weight);
         product.SetTaxable(request.IsTaxable);
         product.SetSoldPurchased(request.IsSold, request.IsPurchased);
+        product.SetMergeItem(request.MergeItem);
+        product.SetAllowNegativeStock(request.AllowNegativeStock);
+        product.SetKotPrinters(request.PrintOnKot1, request.PrintOnKot2);
 
         if (request.CostPriceAmount.HasValue && !string.IsNullOrEmpty(request.CostPriceCurrency))
             product.SetCostPrice(new Money(request.CostPriceAmount.Value, request.CostPriceCurrency));
@@ -103,6 +117,12 @@ public sealed class UpdateProductHandler(IAppDbContext db) : IRequestHandler<Upd
         var entry = db.Entry(product);
         entry.Property("CostPriceAmount").CurrentValue = product.CostPrice?.Amount;
         entry.Property("CostPriceCurrency").CurrentValue = product.CostPrice?.Currency;
+        // Replace the outlet assignment to match what was submitted.
+        await ProductBranchWriter.ApplyAsync(
+            db, product,
+            tenantContext.TenantId ?? throw new UnauthorizedException("No tenant in current context."),
+            request.AvailableAtAllBranches, request.BranchIds, ct);
+
 
         await db.SaveChangesAsync(ct);
 
@@ -117,6 +137,13 @@ public sealed class UpdateProductHandler(IAppDbContext db) : IRequestHandler<Upd
             (int)product.Type, product.Type.ToString(),
             product.ImageUrl, product.HsnCode, product.ReorderPoint, product.Weight,
             product.IsTaxable, product.IsSold, product.IsPurchased,
-            product.IsActive, product.IsAvailable, product.IsStockTracked);
+            product.IsActive, product.IsAvailable, product.IsStockTracked,
+            product.MergeItem, product.AllowNegativeStock, product.PrintOnKot1, product.PrintOnKot2,
+            Array.Empty<ProductBarcodeDto>(),
+            EffectivePriceAmount: product.BasePrice.Amount,
+            AppliedRuleName: null,
+            // Echo the scope just written, so the caller needn't re-read the product.
+            IsAvailableAtAllBranches: request.AvailableAtAllBranches,
+            BranchIds: request.AvailableAtAllBranches ? [] : (request.BranchIds ?? []).ToList());
     }
 }
