@@ -31,6 +31,17 @@ public sealed class PurchaseOrdersController(IMediator mediator) : ControllerBas
         [FromBody] CreatePurchaseOrderCommand command, CancellationToken ct) =>
         Ok(await mediator.Send(command, ct));
 
+    /// <summary>
+    /// Record a purchase in one action: raise it, optionally receive it in full (moving
+    /// stock and raising the bill) and optionally pay it — the cash-and-carry case where
+    /// goods and invoice are already on the counter.
+    /// </summary>
+    [HttpPost("record")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.InventoryManager}")]
+    public async Task<ActionResult<PurchaseOrderDto>> Record(
+        [FromBody] RecordPurchaseCommand body, CancellationToken ct) =>
+        Ok(await mediator.Send(body, ct));
+
     [HttpPost("{id:guid}/send")]
     [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager}")]
     public async Task<IActionResult> Send(Guid id, CancellationToken ct)

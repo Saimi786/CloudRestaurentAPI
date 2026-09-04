@@ -14,6 +14,15 @@ namespace CloudRestaurent.Api.Controllers;
 [Route("api/v1/stock")]
 public sealed class StockController(IMediator mediator) : ControllerBase
 {
+    /// <summary>
+    /// Everything that has moved one product's stock, with the resulting level after each
+    /// movement — the audit trail behind a stock figure.
+    /// </summary>
+    [HttpGet("history/{productId:guid}")]
+    public async Task<ActionResult<ProductStockHistoryDto>> History(
+        Guid productId, [FromQuery] Guid? branchId = null, CancellationToken ct = default) =>
+        Ok(await mediator.Send(new GetProductStockHistoryQuery(productId, branchId), ct));
+
     [HttpGet("balances")]
     public async Task<ActionResult<IReadOnlyList<StockBalanceDto>>> Balances(
         [FromQuery] Guid? branchId = null,

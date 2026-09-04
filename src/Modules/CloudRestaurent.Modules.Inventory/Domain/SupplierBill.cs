@@ -149,11 +149,19 @@ public class SupplierBillPayment : Entity<Guid>
     public DateTimeOffset PaidAt { get; private set; }
     public Guid PaidByUserId { get; private set; }
 
+    /// <summary>
+    /// The supplier-level payment this allocation came from, when the money was recorded
+    /// once against the supplier and spread over their open bills. Null for a payment
+    /// entered directly on a single bill.
+    /// </summary>
+    public Guid? ContactPaymentId { get; private set; }
+
     private SupplierBillPayment() { }
 
     public SupplierBillPayment(
         Guid id, Guid billId, decimal amount, SupplierBillPaymentMethod method,
-        string? reference, Guid paidByUserId, DateTimeOffset paidAt)
+        string? reference, Guid paidByUserId, DateTimeOffset paidAt,
+        Guid? contactPaymentId = null)
     {
         if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
         Id = id;
@@ -163,5 +171,6 @@ public class SupplierBillPayment : Entity<Guid>
         Reference = reference;
         PaidByUserId = paidByUserId;
         PaidAt = paidAt;
+        ContactPaymentId = contactPaymentId;
     }
 }

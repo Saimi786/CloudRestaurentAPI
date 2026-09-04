@@ -39,7 +39,7 @@ public sealed class ReceivePurchaseOrderValidator : AbstractValidator<ReceivePur
 }
 
 public sealed class ReceivePurchaseOrderHandler(
-    IAppDbContext db, ITenantContext tenant, ILedgerPoster ledger, IMediator mediator)
+    IAppDbContext db, ITenantContext tenant, ILedgerPoster ledger, IMediator mediator, ICurrentUser currentUser)
     : IRequestHandler<ReceivePurchaseOrderCommand, PurchaseOrderDto>
 {
     public async Task<PurchaseOrderDto> Handle(ReceivePurchaseOrderCommand request, CancellationToken ct)
@@ -86,7 +86,8 @@ public sealed class ReceivePurchaseOrderHandler(
                 StockMovementType.Purchase, input.Quantity, qtyInProductUnit,
                 reference: po.Number,
                 notes: $"GRN against {po.Number}",
-                occurredAt));
+                occurredAt,
+                contactId: po.SupplierId));
 
             var balance = await db.Set<StockBalance>()
                 .FirstOrDefaultAsync(b => b.BranchId == po.BranchId && b.ProductId == line.ProductId, ct);
@@ -111,6 +112,9 @@ public sealed class ReceivePurchaseOrderHandler(
         }
 
         // On full close, create the supplier bill (one bill per fully-received PO).
+        // Receiving moves stock; it belongs to whoever works at that branch.
+        currentUser.EnsureCanAccess(po.BranchId);
+
         if (po.Status == PurchaseOrderStatus.Closed)
         {
             var existing = await db.Set<SupplierBill>().AnyAsync(b => b.PurchaseOrderId == po.Id, ct);

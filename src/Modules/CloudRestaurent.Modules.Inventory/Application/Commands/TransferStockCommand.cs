@@ -40,13 +40,18 @@ public sealed class TransferStockValidator : AbstractValidator<TransferStockComm
     }
 }
 
-public sealed class TransferStockHandler(IAppDbContext db, ITenantContext tenant)
+public sealed class TransferStockHandler(IAppDbContext db, ITenantContext tenant, ICurrentUser currentUser)
     : IRequestHandler<TransferStockCommand, StockTransferResultDto>
 {
     public async Task<StockTransferResultDto> Handle(TransferStockCommand request, CancellationToken ct)
     {
         var tenantId = tenant.TenantId
             ?? throw new UnauthorizedException("No tenant in current context.");
+
+        // Both ends: moving stock out of a branch you don't work at is as wrong as
+        // moving it in.
+        currentUser.EnsureCanAccess(request.FromBranchId);
+        currentUser.EnsureCanAccess(request.ToBranchId);
 
         _ = await db.Set<Branch>().FirstOrDefaultAsync(b => b.Id == request.FromBranchId, ct)
             ?? throw new NotFoundException("Branch", request.FromBranchId);

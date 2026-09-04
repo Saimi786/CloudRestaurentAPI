@@ -41,13 +41,17 @@ public sealed class CreatePurchaseOrderValidator : AbstractValidator<CreatePurch
 }
 
 public sealed class CreatePurchaseOrderHandler(
-    IAppDbContext db, ITenantContext tenant, IMediator mediator)
+    IAppDbContext db, ITenantContext tenant, IMediator mediator, ICurrentUser currentUser)
     : IRequestHandler<CreatePurchaseOrderCommand, PurchaseOrderDto>
 {
     public async Task<PurchaseOrderDto> Handle(CreatePurchaseOrderCommand request, CancellationToken ct)
     {
         var tenantId = tenant.TenantId
             ?? throw new UnauthorizedException("No tenant in current context.");
+
+        // Buying stock into a branch you aren't assigned to would land the goods,
+        // the bill and the ledger entry on someone else's books.
+        currentUser.EnsureCanAccess(request.BranchId);
 
         _ = await db.Set<Branch>().FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)
             ?? throw new NotFoundException("Branch", request.BranchId);
@@ -79,7 +83,7 @@ public sealed class CreatePurchaseOrderHandler(
         {
             var p = products[l.ProductId];
             return new PurchaseOrderLine(
-                Guid.NewGuid(), poId, l.ProductId, p.Sku, p.Name, l.UnitId,
+                Guid.NewGuid(), poId, l.ProductId, p.Sku ?? "", p.Name, l.UnitId,
                 l.OrderedQuantity, l.UnitCost, l.Notes);
         }).ToList();
         po.ReplaceLines(lines);

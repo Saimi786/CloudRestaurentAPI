@@ -94,5 +94,6 @@ public sealed class SupplierBillPaymentConfiguration : IEntityTypeConfiguration<
         builder.Property(p => p.Reference).HasMaxLength(120);
 
         builder.HasIndex(p => p.BillId);
+        builder.HasIndex(p => p.ContactPaymentId);
     }
 }

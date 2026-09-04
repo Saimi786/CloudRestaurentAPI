@@ -17,13 +17,24 @@ public sealed record GetStockMovementsQuery(
     DateTimeOffset? To = null,
     int Limit = 200) : IRequest<IReadOnlyList<StockMovementDto>>;
 
-public sealed class GetStockMovementsHandler(IAppDbContext db)
+public sealed class GetStockMovementsHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<GetStockMovementsQuery, IReadOnlyList<StockMovementDto>>
 {
     public async Task<IReadOnlyList<StockMovementDto>> Handle(GetStockMovementsQuery request, CancellationToken ct)
     {
         var movements = db.Set<StockMovement>().AsNoTracking();
-        if (request.BranchId is { } bid) movements = movements.Where(m => m.BranchId == bid);
+        if (request.BranchId is { } scopedBranch)
+        {
+            // Asked for one branch: it must be one of theirs.
+            currentUser.EnsureCanAccess(scopedBranch);
+            movements = movements.Where(m => m.BranchId == scopedBranch);
+        }
+        else if (!currentUser.CanAccessAllBranches)
+        {
+            // No branch asked for: a scoped user still only sees their own.
+            var allowedBranches = currentUser.BranchIds;
+            movements = movements.Where(m => allowedBranches.Contains(m.BranchId));
+        }
         if (request.ProductId is { } pid) movements = movements.Where(m => m.ProductId == pid);
         if (request.Type is { } t) movements = movements.Where(m => m.Type == t);
         if (request.From is { } from) movements = movements.Where(m => m.OccurredAt >= from);
@@ -40,7 +51,7 @@ public sealed class GetStockMovementsHandler(IAppDbContext db)
             orderby m.OccurredAt descending
             select new StockMovementDto(
                 m.Id, m.BranchId, br.Name,
-                m.ProductId, p.Sku, p.Name,
+                m.ProductId, p.Sku ?? "", p.Name,
                 m.Type, m.Type.ToString(),
                 m.UnitId, u.Code,
                 m.Quantity, m.QuantityInProductUnit, pu.Code,

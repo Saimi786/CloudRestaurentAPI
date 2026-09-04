@@ -35,13 +35,16 @@ public sealed class RecordStockMovementValidator : AbstractValidator<RecordStock
     }
 }
 
-public sealed class RecordStockMovementHandler(IAppDbContext db, ITenantContext tenantContext)
+public sealed class RecordStockMovementHandler(IAppDbContext db, ITenantContext tenantContext, ICurrentUser currentUser)
     : IRequestHandler<RecordStockMovementCommand, StockMovementDto>
 {
     public async Task<StockMovementDto> Handle(RecordStockMovementCommand request, CancellationToken ct)
     {
         var tenantId = tenantContext.TenantId
             ?? throw new UnauthorizedException("No tenant in current context.");
+
+        // A user assigned to specific branches must not act on another outlet.
+        currentUser.EnsureCanAccess(request.BranchId);
 
         var branch = await db.Set<Branch>().FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)
             ?? throw new NotFoundException("Branch", request.BranchId);
@@ -98,7 +101,7 @@ public sealed class RecordStockMovementHandler(IAppDbContext db, ITenantContext 
 
         return new StockMovementDto(
             movement.Id, movement.BranchId, branch.Name,
-            movement.ProductId, product.Sku, product.Name,
+            movement.ProductId, product.Sku ?? "", product.Name,
             movement.Type, movement.Type.ToString(),
             movement.UnitId, movementUnit.Code,
             movement.Quantity, movement.QuantityInProductUnit, productUnit.Code,

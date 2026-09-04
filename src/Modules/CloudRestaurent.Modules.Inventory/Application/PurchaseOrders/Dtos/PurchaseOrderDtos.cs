@@ -51,7 +51,14 @@ public sealed record PurchaseOrderLineInput(
     Guid UnitId,
     decimal OrderedQuantity,
     decimal UnitCost,
-    string? Notes);
+    string? Notes,
+    /// <summary>
+    /// New shelf price to publish for this product when the purchase is received.
+    /// Null leaves the price alone. Buying at a new cost is the moment you decide what
+    /// to sell it for, so the decision belongs on this line rather than in a separate
+    /// trip to the product screen.
+    /// </summary>
+    decimal? NewSellingPrice = null);
 
 public sealed record ReceiveLineInput(
     Guid LineId,

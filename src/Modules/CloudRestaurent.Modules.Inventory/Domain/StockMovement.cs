@@ -22,6 +22,12 @@ public class StockMovement : AuditableEntity<Guid>, ITenantScoped
     /// <summary>Signed quantity normalized to the Product's primary unit (used for balance math).</summary>
     public decimal QuantityInProductUnit { get; private set; }
 
+    /// <summary>
+    /// Who the stock moved to or from — the customer on a sale/return, the supplier on a
+    /// receipt. Null for internal movements (adjustment, wastage, transfer), which have no
+    /// counterparty. Kept as a plain id: Inventory must not reference the Contacts module.
+    /// </summary>
+    public Guid? ContactId { get; private set; }
     public string? Reference { get; private set; }
     public string? Notes { get; private set; }
     public DateTimeOffset OccurredAt { get; private set; }
@@ -39,7 +45,8 @@ public class StockMovement : AuditableEntity<Guid>, ITenantScoped
         decimal quantityInProductUnit,
         string? reference,
         string? notes,
-        DateTimeOffset occurredAt)
+        DateTimeOffset occurredAt,
+        Guid? contactId = null)
     {
         Id = id;
         TenantId = tenantId;
@@ -49,6 +56,7 @@ public class StockMovement : AuditableEntity<Guid>, ITenantScoped
         Type = type;
         Quantity = quantity;
         QuantityInProductUnit = quantityInProductUnit;
+        ContactId = contactId;
         Reference = reference;
         Notes = notes;
         OccurredAt = occurredAt;

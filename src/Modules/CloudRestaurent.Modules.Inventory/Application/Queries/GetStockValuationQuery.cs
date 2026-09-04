@@ -18,13 +18,24 @@ public sealed record StockValuationDto(
 
 public sealed record GetStockValuationQuery(Guid? BranchId) : IRequest<StockValuationDto>;
 
-public sealed class GetStockValuationHandler(IAppDbContext db)
+public sealed class GetStockValuationHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<GetStockValuationQuery, StockValuationDto>
 {
     public async Task<StockValuationDto> Handle(GetStockValuationQuery request, CancellationToken ct)
     {
         var balances = db.Set<StockBalance>().AsNoTracking().Where(b => b.Quantity != 0);
-        if (request.BranchId.HasValue) balances = balances.Where(b => b.BranchId == request.BranchId.Value);
+        if (request.BranchId is { } scopedBranch)
+        {
+            // Asked for one branch: it must be one of theirs.
+            currentUser.EnsureCanAccess(scopedBranch);
+            balances = balances.Where(b => b.BranchId == scopedBranch);
+        }
+        else if (!currentUser.CanAccessAllBranches)
+        {
+            // No branch asked for: a scoped user still only sees their own.
+            var allowedBranches = currentUser.BranchIds;
+            balances = balances.Where(b => allowedBranches.Contains(b.BranchId));
+        }
 
         var rows = await (
             from b in balances
@@ -32,7 +43,7 @@ public sealed class GetStockValuationHandler(IAppDbContext db)
             join p in db.Set<Product>().AsNoTracking() on b.ProductId equals p.Id
             select new {
                 b.BranchId, BranchName = br.Name,
-                b.ProductId, p.Sku, p.Name,
+                b.ProductId, Sku = p.Sku ?? "", p.Name,
                 b.Quantity,
                 UnitCost = EF.Property<decimal?>(p, "CostPriceAmount")
             })

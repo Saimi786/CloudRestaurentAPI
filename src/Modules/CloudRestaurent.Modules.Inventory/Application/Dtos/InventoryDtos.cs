@@ -11,7 +11,12 @@ public sealed record StockBalanceDto(
     string ProductName,
     string ProductUnitCode,
     decimal Quantity,
-    DateTimeOffset LastMovementAt);
+    DateTimeOffset LastMovementAt,
+    /// <summary>
+    /// Primary barcode, so the SKU column can still identify the product now that SKU
+    /// is optional. Null when the product has neither.
+    /// </summary>
+    string? ProductBarcode = null);
 
 public sealed record StockMovementDto(
     Guid Id,

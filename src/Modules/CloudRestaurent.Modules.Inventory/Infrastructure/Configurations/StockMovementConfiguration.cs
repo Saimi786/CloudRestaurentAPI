@@ -20,5 +20,8 @@ public sealed class StockMovementConfiguration : IEntityTypeConfiguration<StockM
         // Most-common query: by product within a branch over a date range
         builder.HasIndex(m => new { m.TenantId, m.BranchId, m.ProductId, m.OccurredAt });
         builder.HasIndex(m => m.OccurredAt);
+        // Kept as a loose id, not an FK: Inventory owns this row and must not take a
+        // relational dependency on the Contacts module's table.
+        builder.HasIndex(m => new { m.TenantId, m.ContactId });
     }
 }

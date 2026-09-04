@@ -14,12 +14,23 @@ public sealed record GetWasteLogQuery(
     DateTimeOffset? From, DateTimeOffset? To, int Take = 200)
     : IRequest<IReadOnlyList<WasteLogDto>>;
 
-public sealed class GetWasteLogHandler(IAppDbContext db) : IRequestHandler<GetWasteLogQuery, IReadOnlyList<WasteLogDto>>
+public sealed class GetWasteLogHandler(IAppDbContext db, ICurrentUser currentUser) : IRequestHandler<GetWasteLogQuery, IReadOnlyList<WasteLogDto>>
 {
     public async Task<IReadOnlyList<WasteLogDto>> Handle(GetWasteLogQuery request, CancellationToken ct)
     {
         var q = db.Set<WasteLog>().AsNoTracking();
-        if (request.BranchId.HasValue) q = q.Where(w => w.BranchId == request.BranchId.Value);
+        if (request.BranchId is { } scopedBranch)
+        {
+            // Asked for one branch: it must be one of theirs.
+            currentUser.EnsureCanAccess(scopedBranch);
+            q = q.Where(w => w.BranchId == scopedBranch);
+        }
+        else if (!currentUser.CanAccessAllBranches)
+        {
+            // No branch asked for: a scoped user still only sees their own.
+            var allowedBranches = currentUser.BranchIds;
+            q = q.Where(w => allowedBranches.Contains(w.BranchId));
+        }
         if (request.Reason.HasValue) q = q.Where(w => w.Reason == request.Reason.Value);
         if (request.From.HasValue) q = q.Where(w => w.OccurredAt >= request.From.Value);
         if (request.To.HasValue) q = q.Where(w => w.OccurredAt < request.To.Value);
@@ -33,7 +44,7 @@ public sealed class GetWasteLogHandler(IAppDbContext db) : IRequestHandler<GetWa
             select new
             {
                 w.Id, w.BranchId, BranchName = b.Name,
-                w.ProductId, p.Sku, ProductName = p.Name,
+                w.ProductId, Sku = p.Sku ?? "", ProductName = p.Name,
                 w.UnitId, UnitCode = u.Code,
                 w.Quantity, w.QuantityInProductUnit, ProductUnitCode = pu.Code,
                 w.Reason, w.Notes, w.CreatedByUserId, w.OccurredAt

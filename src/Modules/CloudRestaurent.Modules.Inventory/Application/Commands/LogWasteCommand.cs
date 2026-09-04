@@ -51,6 +51,9 @@ public sealed class LogWasteHandler(IAppDbContext db, ITenantContext tenant, ICu
         var userId = user.UserId
             ?? throw new UnauthorizedException("No authenticated user.");
 
+        // A user assigned to specific branches must not act on another outlet.
+        user.EnsureCanAccess(request.BranchId);
+
         var branch = await db.Set<Branch>().FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)
             ?? throw new NotFoundException("Branch", request.BranchId);
         var product = await db.Set<Product>().FirstOrDefaultAsync(p => p.Id == request.ProductId, ct)
@@ -97,7 +100,7 @@ public sealed class LogWasteHandler(IAppDbContext db, ITenantContext tenant, ICu
 
         return new WasteLogDto(
             log.Id, log.BranchId, branch.Name,
-            log.ProductId, product.Sku, product.Name,
+            log.ProductId, product.Sku ?? "", product.Name,
             log.UnitId, movementUnit.Code,
             log.Quantity, log.QuantityInProductUnit, productUnit.Code,
             log.Reason, log.Reason.ToString(),

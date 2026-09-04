@@ -14,13 +14,24 @@ public sealed record GetPurchaseOrdersQuery(
     Guid? BranchId, Guid? SupplierId, PurchaseOrderStatus? Status, int Take = 200)
     : IRequest<IReadOnlyList<PurchaseOrderSummaryDto>>;
 
-public sealed class GetPurchaseOrdersHandler(IAppDbContext db)
+public sealed class GetPurchaseOrdersHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<GetPurchaseOrdersQuery, IReadOnlyList<PurchaseOrderSummaryDto>>
 {
     public async Task<IReadOnlyList<PurchaseOrderSummaryDto>> Handle(GetPurchaseOrdersQuery request, CancellationToken ct)
     {
         var q = db.Set<PurchaseOrder>().AsNoTracking();
-        if (request.BranchId.HasValue) q = q.Where(p => p.BranchId == request.BranchId.Value);
+        if (request.BranchId is { } scopedBranch)
+        {
+            // Asked for one branch: it must be one of theirs.
+            currentUser.EnsureCanAccess(scopedBranch);
+            q = q.Where(p => p.BranchId == scopedBranch);
+        }
+        else if (!currentUser.CanAccessAllBranches)
+        {
+            // No branch asked for: a scoped user still only sees their own.
+            var allowedBranches = currentUser.BranchIds;
+            q = q.Where(p => allowedBranches.Contains(p.BranchId));
+        }
         if (request.SupplierId.HasValue) q = q.Where(p => p.SupplierId == request.SupplierId.Value);
         if (request.Status.HasValue) q = q.Where(p => p.Status == request.Status.Value);
 
