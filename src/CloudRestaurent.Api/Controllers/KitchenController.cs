@@ -6,6 +6,7 @@ using BumpKitchenStationCommand = CloudRestaurent.Modules.Sales.Application.Kitc
 using CloudRestaurent.Modules.Restaurant.Domain;
 using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -13,6 +14,8 @@ namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
 [Authorize]
+// Kitchen display is a restaurant workflow.
+[RequiresVertical(BusinessType.Restaurant)]
 [Route("api/v1/kitchen")]
 public sealed class KitchenController(IMediator mediator) : ControllerBase
 {

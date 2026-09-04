@@ -4,6 +4,7 @@ using CloudRestaurent.Modules.Catalog.Application.ModifierGroups.Dtos;
 using CloudRestaurent.Modules.Catalog.Application.ModifierGroups.Queries;
 using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,6 +12,8 @@ namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
 [Authorize]
+// Modifiers (no onion, extra cheese) are a kitchen concept.
+[RequiresVertical(BusinessType.Restaurant)]
 [Route("api/v1/modifier-groups")]
 public sealed class ModifierGroupsController(IMediator mediator) : ControllerBase
 {

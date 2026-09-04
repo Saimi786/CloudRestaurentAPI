@@ -4,6 +4,7 @@ using CloudRestaurent.Modules.Catalog.Application.Recipes.Dtos;
 using CloudRestaurent.Modules.Catalog.Application.Recipes.Queries;
 using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,6 +12,8 @@ namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
 [Authorize]
+// Recipes drive kitchen production and plate costing.
+[RequiresVertical(BusinessType.Restaurant)]
 [Route("api/v1/recipes")]
 public sealed class RecipesController(IMediator mediator) : ControllerBase
 {

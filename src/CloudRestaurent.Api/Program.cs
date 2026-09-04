@@ -155,6 +155,8 @@ builder.Services.AddAuthorization();
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider, PermissionPolicyProvider>();
 builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, PermissionAuthorizationHandler>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, VerticalAuthorizationHandler>();
+builder.Services.AddScoped<CloudRestaurent.Application.Common.Abstractions.IVerticalContext, VerticalContext>();
 // SuperAdmin is the top of the role hierarchy, so give it every role — otherwise the
 // plain [Authorize(Roles = ...)] lists (which mostly don't name it) lock it out.
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authentication.IClaimsTransformation, SuperAdminRoleExpansion>();

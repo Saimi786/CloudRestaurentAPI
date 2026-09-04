@@ -4,6 +4,7 @@ using CloudRestaurent.Modules.Restaurant.Application.FloorPlans.Dtos;
 using CloudRestaurent.Modules.Restaurant.Application.FloorPlans.Queries;
 using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,6 +12,8 @@ namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
 [Authorize]
+// Floor plans lay out a dining room.
+[RequiresVertical(BusinessType.Restaurant)]
 [Route("api/v1/floor-plans")]
 public sealed class FloorPlansController(IMediator mediator) : ControllerBase
 {

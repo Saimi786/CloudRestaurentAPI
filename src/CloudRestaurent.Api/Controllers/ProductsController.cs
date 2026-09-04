@@ -6,6 +6,7 @@ using CloudRestaurent.Modules.Catalog.Application.Products.Dtos;
 using CloudRestaurent.Modules.Catalog.Application.Products.Queries;
 using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
@@ -110,6 +111,8 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
 
     [HttpPut("{id:guid}/availability")]
     [HasPermission(AppPermissions.CatalogToggleAvailability)]
+    // "86-ing" an item is a kitchen call; retail takes things off sale via stock.
+    [RequiresVertical(BusinessType.Restaurant)]
     public async Task<IActionResult> SetAvailability(
         Guid id, [FromBody] SetAvailabilityBody body, CancellationToken ct)
     {
@@ -118,6 +121,7 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
     }
 
     [HttpGet("{id:guid}/availability-windows")]
+    [RequiresVertical(BusinessType.Restaurant)]
     public async Task<ActionResult<IReadOnlyList<AvailabilityWindowDto>>> GetWindows(
         Guid id, CancellationToken ct) =>
         Ok(await mediator.Send(new GetProductAvailabilityWindowsQuery(id), ct));

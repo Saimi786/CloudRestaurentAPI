@@ -1,4 +1,5 @@
 using CloudRestaurent.Application.Common.Abstractions;
+using CloudRestaurent.Domain.Tenants;
 using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Modules.Sales.Application.Common;
 using CloudRestaurent.Modules.Sales.Application.Dtos;
@@ -34,7 +35,8 @@ public sealed class OpenOrderHandler(
     ITenantContext tenantContext,
     ICurrentUser currentUser,
     IKitchenNotifier kitchen,
-    IReferenceCounterService referenceCounters)
+    IReferenceCounterService referenceCounters,
+    IVerticalContext vertical)
     : IRequestHandler<OpenOrderCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(OpenOrderCommand request, CancellationToken ct)
@@ -43,6 +45,11 @@ public sealed class OpenOrderHandler(
             ?? throw new UnauthorizedException("No tenant in current context.");
 
         currentUser.EnsureCanAccess(request.BranchId);
+
+        // Dine-in belongs to a dining room. A retail tenant has no tables to seat anyone
+        // at, and a dine-in ticket there would only distort their order-type reporting.
+        if (request.Type == OrderType.DineIn && !await vertical.IsAsync(BusinessType.Restaurant, ct))
+            throw new BusinessRuleException("Dine-in orders are only available to restaurants.");
 
         var branch = await db.Set<Branch>().AsNoTracking()
             .FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)

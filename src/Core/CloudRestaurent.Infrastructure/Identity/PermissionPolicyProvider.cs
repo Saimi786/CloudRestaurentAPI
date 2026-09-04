@@ -4,9 +4,10 @@ using Microsoft.Extensions.Options;
 namespace CloudRestaurent.Infrastructure.Identity;
 
 /// <summary>
-/// Builds a policy on the fly for any name starting with "perm:" — splits on "|" to pull
-/// out the OR-list of permissions and turns it into a <see cref="PermissionRequirement"/>.
-/// Avoids having to register every policy by hand at startup.
+/// Builds a policy on the fly for two prefixes: "perm:" for an OR-list of permissions,
+/// and "vertical:" for an OR-list of business types. Both avoid having to register every
+/// policy by hand at startup. One provider handles both because ASP.NET Core allows only
+/// a single IAuthorizationPolicyProvider.
 /// </summary>
 public sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> options)
     : DefaultAuthorizationPolicyProvider(options)
@@ -22,6 +23,18 @@ public sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> opti
                 .AddRequirements(new PermissionRequirement(perms))
                 .Build();
         }
+        if (policyName.StartsWith(RequiresVerticalAttribute.PolicyPrefix, StringComparison.Ordinal))
+        {
+            var verticals = policyName[RequiresVerticalAttribute.PolicyPrefix.Length..]
+                .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(v => Enum.Parse<Domain.Tenants.BusinessType>(v, ignoreCase: true))
+                .ToArray();
+            return new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .AddRequirements(new VerticalRequirement(verticals))
+                .Build();
+        }
+
         return await base.GetPolicyAsync(policyName);
     }
 }

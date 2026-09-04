@@ -5,6 +5,7 @@ using CloudRestaurent.Modules.Restaurant.Application.Tables.Queries;
 using CloudRestaurent.Modules.Restaurant.Domain;
 using CloudRestaurent.Infrastructure.Identity;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +13,8 @@ namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
 [Authorize]
+// Retail has no tables to seat anyone at.
+[RequiresVertical(BusinessType.Restaurant)]
 [Route("api/v1/tables")]
 public sealed class TablesController(IMediator mediator) : ControllerBase
 {

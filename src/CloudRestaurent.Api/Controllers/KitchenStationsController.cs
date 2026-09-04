@@ -6,6 +6,7 @@ using CloudRestaurent.Modules.Restaurant.Application.KitchenStations.Queries;
 using CloudRestaurent.Modules.Restaurant.Application.Printing;
 using CloudRestaurent.Modules.Sales.Application.KitchenPrinting;
 using MediatR;
+using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -13,6 +14,8 @@ namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
 [Authorize]
+// Kitchen stations only exist in a kitchen.
+[RequiresVertical(BusinessType.Restaurant)]
 [Route("api/v1/kitchen-stations")]
 public sealed class KitchenStationsController(IMediator mediator) : ControllerBase
 {
