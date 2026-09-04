@@ -16,7 +16,8 @@ public sealed record CreatePlatformTenantCommand(
     int Plan,
     string AdminEmail,
     string AdminFullName,
-    string AdminPassword) : IRequest<PlatformTenantDetails>;
+    string AdminPassword,
+    CreateTenantLocationInput Location) : IRequest<PlatformTenantCreated>;
 
 public sealed record UpdatePlatformTenantCommand(Guid Id, string Name, int Plan)
     : IRequest<PlatformTenantDetails>;
@@ -34,6 +35,21 @@ public sealed class CreatePlatformTenantValidator : AbstractValidator<CreatePlat
         RuleFor(x => x.AdminEmail).NotEmpty().EmailAddress().MaximumLength(256);
         RuleFor(x => x.AdminFullName).NotEmpty().MaximumLength(200);
         RuleFor(x => x.AdminPassword).NotEmpty().MinimumLength(8);
+
+        // A business must open with at least one location, and that location must come
+        // with its own admin — see CreateTenantLocationInput.
+        RuleFor(x => x.Location).NotNull().WithMessage("A first location is required.");
+        When(x => x.Location is not null, () =>
+        {
+            RuleFor(x => x.Location.Name).NotEmpty().MaximumLength(200);
+            RuleFor(x => x.Location.Code).NotEmpty().MaximumLength(50)
+                .Matches("^[A-Za-z0-9-]+$")
+                .WithMessage("Location code may only contain letters, digits, and hyphens.");
+            RuleFor(x => x.Location.TimeZone).NotEmpty().MaximumLength(50);
+            RuleFor(x => x.Location.AdminEmail).NotEmpty().EmailAddress().MaximumLength(256);
+            RuleFor(x => x.Location.AdminFullName).NotEmpty().MaximumLength(200);
+            RuleFor(x => x.Location.AdminPassword).NotEmpty().MinimumLength(8);
+        });
     }
 }
 
@@ -61,12 +77,12 @@ public sealed class GetPlatformTenantHandler(IPlatformTenantService svc)
 }
 
 public sealed class CreatePlatformTenantHandler(IPlatformTenantService svc)
-    : IRequestHandler<CreatePlatformTenantCommand, PlatformTenantDetails>
+    : IRequestHandler<CreatePlatformTenantCommand, PlatformTenantCreated>
 {
-    public Task<PlatformTenantDetails> Handle(CreatePlatformTenantCommand c, CancellationToken ct) =>
+    public Task<PlatformTenantCreated> Handle(CreatePlatformTenantCommand c, CancellationToken ct) =>
         svc.CreateAsync(new CreatePlatformTenantInput(
             c.Name, c.Slug, c.BusinessType, c.Plan,
-            c.AdminEmail, c.AdminFullName, c.AdminPassword), ct);
+            c.AdminEmail, c.AdminFullName, c.AdminPassword, c.Location), ct);
 }
 
 public sealed class UpdatePlatformTenantHandler(IPlatformTenantService svc)

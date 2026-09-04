@@ -26,8 +26,62 @@ public interface IIdentityService
     /// </summary>
     Task ResetPasswordCrossTenantAsync(Guid userId, string newPassword, CancellationToken ct);
 
+    /// <summary>
+    /// Every location gets two accounts the moment it exists: a platform-owned support
+    /// login (ours, for assisting the customer) and the customer's own store admin.
+    /// Both are branch-scoped through <c>UserBranch</c> so the Manage Location page and
+    /// the branch pickers actually have someone to show.
+    ///
+    /// The support account's password is generated here and returned exactly once — it is
+    /// never stored in readable form. Quick-login doesn't need it (it mints a token
+    /// directly), so the caller only needs to surface it if a human must type it.
+    /// Idempotent: a location that already has a support account keeps it.
+    /// </summary>
+    Task<LocationUsersResult> ProvisionLocationUsersAsync(ProvisionLocationUsersInput input, CancellationToken ct);
+
+    /// <summary>
+    /// The support half of <see cref="ProvisionLocationUsersAsync"/> on its own, for
+    /// locations that already exist and predate support accounts. Idempotent; returns the
+    /// generated password only when it actually created the account.
+    /// </summary>
+    Task<(Guid UserId, string Email, string? Password)> EnsureLocationSupportUserAsync(
+        Guid tenantId, string tenantSlug, Guid branchId, string branchName, string branchCode,
+        CancellationToken ct);
+
+    /// <summary>
+    /// The platform support account attached to a branch, shaped for token issuing.
+    /// Backs SuperAdmin quick-login. Null when the branch has no support account.
+    /// </summary>
+    Task<AuthenticatedUser?> GetBranchSupportLoginAsync(Guid branchId, CancellationToken ct);
+
+    /// <summary>Conventional, stable support address for a location: support+{slug}-{code}@platform.local.</summary>
+    static string SupportEmailFor(string tenantSlug, string branchCode) =>
+        $"support+{tenantSlug.Trim().ToLowerInvariant()}-{branchCode.Trim().ToLowerInvariant()}@platform.local";
+
     IReadOnlyList<string> GetAssignableRoles();
 }
+
+/// <summary>
+/// Store-admin details come from whoever creates the location (a real person at the
+/// customer); the support account is derived, so it needs no input beyond the location.
+/// </summary>
+public sealed record ProvisionLocationUsersInput(
+    Guid TenantId,
+    string TenantSlug,
+    Guid BranchId,
+    string BranchName,
+    string BranchCode,
+    string AdminEmail,
+    string AdminFullName,
+    string AdminPassword);
+
+public sealed record LocationUsersResult(
+    Guid SupportUserId,
+    string SupportEmail,
+    // Generated, shown once. Null when the support account already existed.
+    string? SupportPassword,
+    Guid AdminUserId,
+    string AdminEmail);
 
 public sealed record AuthenticatedUser(
     Guid UserId,

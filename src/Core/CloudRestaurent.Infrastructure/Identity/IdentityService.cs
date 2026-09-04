@@ -226,8 +226,170 @@ public sealed class IdentityService(UserManager<AppUser> userManager, AppDbConte
         if (!result.Succeeded) throw FromIdentityResult(result);
     }
 
+    public async Task<LocationUsersResult> ProvisionLocationUsersAsync(
+        ProvisionLocationUsersInput input, CancellationToken ct)
+    {
+        // --- 1) Platform support account (ours) -----------------------------------
+        var (supportId, supportEmail, supportPassword) = await EnsureLocationSupportUserAsync(
+            input.TenantId, input.TenantSlug, input.BranchId, input.BranchName, input.BranchCode, ct);
+
+        // --- 2) Store admin (the customer's person) -------------------------------
+        var adminEmail = input.AdminEmail.Trim();
+        var admin = await userManager.FindByEmailAsync(adminEmail);
+        if (admin is not null)
+            throw new IdentityOperationException($"A user with email '{adminEmail}' already exists.");
+
+        admin = new AppUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = adminEmail,
+            Email = adminEmail,
+            EmailConfirmed = true,
+            FullName = input.AdminFullName.Trim(),
+            TenantId = input.TenantId,
+            IsActive = true
+        };
+
+        var adminCreated = await userManager.CreateAsync(admin, input.AdminPassword);
+        if (!adminCreated.Succeeded)
+        {
+            // Don't strand a support account for a location whose admin never materialised —
+            // but only clean up the one we created in this call.
+            if (supportPassword is not null) await DeleteUserAsync(supportId);
+            throw FromIdentityResult(adminCreated);
+        }
+
+        var adminRole = await userManager.AddToRoleAsync(admin, AppRoles.BranchManager);
+        if (!adminRole.Succeeded)
+        {
+            await userManager.DeleteAsync(admin);
+            if (supportPassword is not null) await DeleteUserAsync(supportId);
+            throw FromIdentityResult(adminRole);
+        }
+
+        // --- 3) Scope the admin to the location (support was scoped in step 1) -----
+        await AssignBranchAsync(admin.Id, input.TenantId, input.BranchId, ct);
+
+        return new LocationUsersResult(
+            supportId, supportEmail, supportPassword, admin.Id, adminEmail);
+    }
+
+    public async Task<(Guid UserId, string Email, string? Password)> EnsureLocationSupportUserAsync(
+        Guid tenantId, string tenantSlug, Guid branchId, string branchName, string branchCode,
+        CancellationToken ct)
+    {
+        var email = IIdentityService.SupportEmailFor(tenantSlug, branchCode);
+        string? password = null;
+
+        var support = await userManager.FindByEmailAsync(email);
+        if (support is null)
+        {
+            password = GeneratePassword();
+            support = new AppUser
+            {
+                Id = Guid.NewGuid(),
+                UserName = email,
+                Email = email,
+                EmailConfirmed = true,
+                FullName = $"Platform Support — {branchName}",
+                TenantId = tenantId,
+                IsActive = true
+            };
+
+            var created = await userManager.CreateAsync(support, password);
+            if (!created.Succeeded) throw FromIdentityResult(created);
+
+            var role = await userManager.AddToRoleAsync(support, AppRoles.TenantAdmin);
+            if (!role.Succeeded)
+            {
+                await userManager.DeleteAsync(support);
+                throw FromIdentityResult(role);
+            }
+        }
+
+        await AssignBranchAsync(support.Id, tenantId, branchId, ct);
+        return (support.Id, email, password);
+    }
+
+    private async Task DeleteUserAsync(Guid userId)
+    {
+        var user = await userManager.FindByIdAsync(userId.ToString());
+        if (user is not null) await userManager.DeleteAsync(user);
+    }
+
+    public async Task<AuthenticatedUser?> GetBranchSupportLoginAsync(Guid branchId, CancellationToken ct)
+    {
+        var userIds = await db.UserBranches.AsNoTracking()
+            .Where(ub => ub.BranchId == branchId)
+            .Select(ub => ub.UserId)
+            .ToListAsync(ct);
+        if (userIds.Count == 0) return null;
+
+        // The support account is identified by its derived address, not by role — a
+        // customer's own admin may well hold TenantAdmin too.
+        var support = await userManager.Users
+            .Where(u => userIds.Contains(u.Id) && u.IsActive && u.Email!.StartsWith("support+"))
+            .OrderBy(u => u.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (support is null) return null;
+
+        var roles = await userManager.GetRolesAsync(support);
+        return new AuthenticatedUser(
+            support.Id, support.Email!, support.FullName, support.TenantId,
+            roles.ToList(), [branchId], support.MaxDiscountPercent);
+    }
+
     public IReadOnlyList<string> GetAssignableRoles() =>
         AppRoles.All.Where(r => r != AppRoles.SuperAdmin).ToArray();
+
+    /// <summary>Idempotent single-branch assignment; leaves any other assignments alone.</summary>
+    private async Task AssignBranchAsync(Guid userId, Guid tenantId, Guid branchId, CancellationToken ct)
+    {
+        var already = await db.UserBranches
+            .AnyAsync(ub => ub.UserId == userId && ub.BranchId == branchId, ct);
+        if (already) return;
+
+        db.UserBranches.Add(new UserBranch
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            UserId = userId,
+            BranchId = branchId
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Random password satisfying the configured Identity policy — length 8+, and at least
+    /// one digit, lowercase, uppercase and non-alphanumeric (see AddIdentityCore in
+    /// Infrastructure's DependencyInjection). Generated with
+    /// <see cref="System.Security.Cryptography"/>, shown once, never persisted readably.
+    /// </summary>
+    private static string GeneratePassword()
+    {
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";   // no I/O — these get read aloud
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@#$%*?-_";                // safe in URLs, shells and CSVs
+        const string all = upper + lower + digits + symbols;
+
+        var chars = new List<char>
+        {
+            Pick(upper), Pick(lower), Pick(digits), Pick(symbols)
+        };
+        while (chars.Count < 14) chars.Add(Pick(all));
+
+        // Shuffle so the guaranteed classes aren't always in the same positions.
+        for (var i = chars.Count - 1; i > 0; i--)
+        {
+            var j = System.Security.Cryptography.RandomNumberGenerator.GetInt32(i + 1);
+            (chars[i], chars[j]) = (chars[j], chars[i]);
+        }
+        return new string(chars.ToArray());
+
+        static char Pick(string set) =>
+            set[System.Security.Cryptography.RandomNumberGenerator.GetInt32(set.Length)];
+    }
 
     // --- helpers ---
 

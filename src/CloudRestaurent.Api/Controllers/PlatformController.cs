@@ -30,11 +30,11 @@ public sealed class PlatformController(IMediator mediator) : ControllerBase
 
     [HttpPost("tenants")]
     [HasPermission(AppPermissions.PlatformManageTenants)]
-    public async Task<ActionResult<PlatformTenantDetails>> CreateTenant(
+    public async Task<ActionResult<PlatformTenantCreated>> CreateTenant(
         [FromBody] CreatePlatformTenantCommand command, CancellationToken ct)
     {
-        var dto = await mediator.Send(command, ct);
-        return CreatedAtAction(nameof(GetTenant), new { id = dto.Id }, dto);
+        var created = await mediator.Send(command, ct);
+        return CreatedAtAction(nameof(GetTenant), new { id = created.Tenant.Id }, created);
     }
 
     public sealed record UpdateTenantBody(string Name, int Plan);
@@ -71,6 +71,36 @@ public sealed class PlatformController(IMediator mediator) : ControllerBase
         Guid id, CancellationToken ct) =>
         Ok(await mediator.Send(new GetTenantBranchesQuery(id), ct));
 
+    public sealed record CreateLocationBody(
+        string Name,
+        string Code,
+        string? PhoneNumber,
+        string? AddressLine1,
+        string? AddressLine2,
+        string? City,
+        string? State,
+        string? Country,
+        string? PostalCode,
+        string TimeZone,
+        Guid? CompanyId,
+        string AdminEmail,
+        string AdminFullName,
+        string AdminPassword);
+
+    /// <summary>
+    /// Add a location (branch) to a tenant. Seeds a default company if the tenant has none.
+    /// Used by the SuperAdmin "Manage Business → Locations" tab.
+    /// </summary>
+    [HttpPost("tenants/{id:guid}/branches")]
+    [HasPermission(AppPermissions.PlatformManageTenants)]
+    public async Task<ActionResult<CreatedPlatformBranch>> CreateTenantBranch(
+        Guid id, [FromBody] CreateLocationBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new CreatePlatformBranchCommand(
+            id, body.Name, body.Code, body.PhoneNumber,
+            body.AddressLine1, body.AddressLine2, body.City, body.State,
+            body.Country, body.PostalCode, body.TimeZone, body.CompanyId,
+            body.AdminEmail, body.AdminFullName, body.AdminPassword), ct));
+
     /// <summary>
     /// Flat list of every active branch across every tenant — used by the
     /// top-bar location picker for SuperAdmin to switch operating context.
@@ -99,6 +129,17 @@ public sealed class PlatformController(IMediator mediator) : ControllerBase
         [FromServices] IIdentityService identity,
         CancellationToken ct) =>
         Ok(await identity.ListUsersByBranchAsync(id, ct));
+
+    /// <summary>
+    /// Sign in as this location's platform support account. SuperAdmin-only: it hands the
+    /// caller a token for a user in someone else's tenant, which is exactly the point —
+    /// support needs to see what the customer sees.
+    /// </summary>
+    [HttpPost("branches/{id:guid}/quick-login")]
+    [HasPermission(AppPermissions.PlatformManageTenants)]
+    public async Task<ActionResult<QuickLoginResult>> QuickLoginToBranch(
+        Guid id, CancellationToken ct) =>
+        Ok(await mediator.Send(new QuickLoginToBranchCommand(id), ct));
 
     public sealed record ResetUserPasswordBody(string NewPassword);
 
