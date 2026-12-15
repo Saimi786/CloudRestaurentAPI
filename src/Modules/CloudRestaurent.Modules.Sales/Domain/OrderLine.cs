@@ -50,6 +50,15 @@ public class OrderLine : Entity<Guid>
     /// at the till is +/- on the line, not delete-and-re-ring. Caller must re-snapshot
     /// totals afterwards, exactly as with a price override.
     /// </summary>
+    /// <summary>
+    /// How many of this line the kitchen has been told to make. Less than
+    /// <see cref="Quantity"/> means there is something new to send; more means the
+    /// kitchen must be told to take some off.
+    /// </summary>
+    public decimal KitchenSentQuantity { get; private set; }
+
+    public void MarkSentToKitchen() => KitchenSentQuantity = Quantity;
+
     public void SetQuantity(decimal quantity)
     {
         if (quantity <= 0)

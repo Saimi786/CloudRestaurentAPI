@@ -47,7 +47,8 @@ internal static class OrderDtoBuilder
                 l.Notes, l.LineSubtotal,
                 l.TaxRateId, l.TaxRatePercentage, l.TaxAmount, l.LineGrandTotal,
                 mods.Select(m => new OrderLineModifierDto(
-                    m.Id, m.ModifierId, m.Name, m.PriceAdjustment.Amount)).ToList());
+                    m.Id, m.ModifierId, m.Name, m.PriceAdjustment.Amount)).ToList(),
+                l.KitchenSentQuantity);
         }).ToList();
 
         var payments = await db.Set<Payment>().AsNoTracking()

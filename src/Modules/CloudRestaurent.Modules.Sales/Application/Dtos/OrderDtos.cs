@@ -22,7 +22,9 @@ public sealed record OrderLineDto(
     decimal TaxRatePercentage,
     decimal TaxAmount,
     decimal LineGrandTotal,
-    IReadOnlyList<OrderLineModifierDto> Modifiers);
+    IReadOnlyList<OrderLineModifierDto> Modifiers,
+    /// <summary>How many the kitchen has already been sent; the rest is waiting to go.</summary>
+    decimal KitchenSentQuantity = 0);
 
 public sealed record PaymentDto(
     Guid Id,

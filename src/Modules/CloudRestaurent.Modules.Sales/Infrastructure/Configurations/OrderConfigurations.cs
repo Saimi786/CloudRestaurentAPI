@@ -56,6 +56,7 @@ public sealed class OrderLineConfiguration : IEntityTypeConfiguration<OrderLine>
         builder.Property(l => l.ProductName).HasMaxLength(200).IsRequired();
         builder.Property(l => l.ProductSku).HasMaxLength(50).IsRequired();
         builder.Property(l => l.Quantity).HasPrecision(18, 6).IsRequired();
+        builder.Property(l => l.KitchenSentQuantity).HasPrecision(18, 6).HasDefaultValue(0m);
         builder.Property(l => l.Notes).HasMaxLength(500);
         builder.Property(l => l.LineSubtotal).HasPrecision(18, 4);
         builder.Property(l => l.TaxRatePercentage).HasPrecision(5, 2);

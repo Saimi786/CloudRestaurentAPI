@@ -3593,6 +3593,12 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal>("KitchenSentQuantity")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)")
+                        .HasDefaultValue(0m);
+
                     b.Property<decimal>("LineGrandTotal")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");

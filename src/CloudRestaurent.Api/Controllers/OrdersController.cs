@@ -1,3 +1,4 @@
+using CloudRestaurent.Modules.Sales.Application.KitchenOrderTickets;
 using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Modules.Sales.Application.Commands;
 using CloudRestaurent.Modules.Sales.Application.Dtos;
@@ -133,6 +134,17 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
         Ok(await mediator.Send(new Modules.Sales.Application.Rewards.GetRewardRedemptionPreviewQuery(id), ct));
 
     public sealed record HoldBody(string? Note);
+
+    /// <summary>
+    /// Send to kitchen: returns the items the kitchen has not seen yet, as slips for the
+    /// caller to print, and marks them sent. <c>?reprint=true</c> returns the whole order
+    /// again without marking anything.
+    /// </summary>
+    [HttpPost("{id:guid}/kot")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<KotDto>> SendToKitchen(
+        Guid id, [FromQuery] bool reprint, CancellationToken ct) =>
+        Ok(await mediator.Send(new SendToKitchenCommand(id, reprint), ct));
 
     /// <summary>Set an open ticket aside at the till, with an optional note to find it by.</summary>
     [HttpPost("{id:guid}/hold")]
