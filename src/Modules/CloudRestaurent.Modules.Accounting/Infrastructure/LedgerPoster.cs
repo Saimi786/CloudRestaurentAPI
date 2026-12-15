@@ -43,9 +43,20 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         var operationDate = order.ClosedAt ?? DateTimeOffset.UtcNow;
         var ccy = order.Currency;
 
+        // Cash handed over beyond the bill went back as change; only what was kept is income.
+        var change = order.IsCreditSale ? 0m : Math.Max(0m, payments.Sum(p => p.Amount.Amount) - order.GrandTotalAmount);
+
         // Debits: cash/bank/wallet for each payment received
-        foreach (var p in payments)
+        foreach (var p in payments.OrderByDescending(p => p.Method == PaymentMethod.Cash))
         {
+            var received = p.Amount.Amount;
+            if (change > 0)
+            {
+                var back = Math.Min(change, received);
+                received -= back;
+                change -= back;
+            }
+            if (received <= 0) continue;
             var paymentAcct = p.Method switch
             {
                 PaymentMethod.Cash => cashAcct,
@@ -57,7 +68,7 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
             if (paymentAcct is null) continue;
             lines.Add(new AccountTransaction(
                 Guid.NewGuid(), tenantId, paymentAcct.Id, LedgerSide.Debit,
-                p.Amount.Amount, ccy, "Sale", orderId,
+                received, ccy, "Sale", orderId,
                 $"Payment via {p.Method} for {order.OrderNumber}", batchId, operationDate));
         }
 
@@ -78,20 +89,24 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         }
 
         // Debit: Discount (contra-revenue) if any
-        if (order.DiscountAmount > 0 && discountAcct is not null)
+        // Everything taken off the bill: manual discount, promotions, redeemed points.
+        var discounts = order.DiscountAmount + order.PromotionDiscountAmount + order.RewardPointsRedeemedAmount;
+        if (discounts > 0 && discountAcct is not null)
         {
             lines.Add(new AccountTransaction(
                 Guid.NewGuid(), tenantId, discountAcct.Id, LedgerSide.Debit,
-                order.DiscountAmount, ccy, "Sale", orderId,
+                discounts, ccy, "Sale", orderId,
                 $"Discount on {order.OrderNumber}", batchId, operationDate));
         }
 
         // Credits: Sales Revenue (subtotal), Tax Payable (tax)
-        if (order.SubtotalAmount > 0)
+        // Without a discounts account the discount simply comes off revenue.
+        var revenue = discountAcct is null ? order.SubtotalAmount - discounts : order.SubtotalAmount;
+        if (revenue > 0)
         {
             lines.Add(new AccountTransaction(
                 Guid.NewGuid(), tenantId, revenueAcct.Id, LedgerSide.Credit,
-                order.SubtotalAmount, ccy, "Sale", orderId,
+                revenue, ccy, "Sale", orderId,
                 $"Sales for {order.OrderNumber}", batchId, operationDate));
         }
         if (order.TaxAmount > 0)

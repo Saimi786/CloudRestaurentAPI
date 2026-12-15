@@ -19,6 +19,13 @@ public class KitchenStation : AuditableEntity<Guid>, ITenantScoped
     public string? PrinterIpAddress { get; private set; }
     public int? PrinterPort { get; private set; }
 
+    /// <summary>
+    /// Where this station's slips print, as the till's print agent knows it: the Windows
+    /// printer name, or <c>tcp://host:port</c> for a network printer. Null = no printer, in
+    /// which case the till falls back to the browser's print window.
+    /// </summary>
+    public string? PrinterName { get; private set; }
+
     private KitchenStation() { }
 
     public KitchenStation(Guid id, Guid tenantId, Guid branchId, string name, int displayOrder, string? description = null)
@@ -39,11 +46,8 @@ public class KitchenStation : AuditableEntity<Guid>, ITenantScoped
         Description = description;
     }
 
-    public void SetPrinter(string? ipAddress, int? port)
-    {
-        PrinterIpAddress = ipAddress;
-        PrinterPort = port;
-    }
+    public void SetPrinter(string? printerName) =>
+        PrinterName = string.IsNullOrWhiteSpace(printerName) ? null : printerName.Trim();
 
     public void Deactivate() => IsActive = false;
     public void Activate() => IsActive = true;

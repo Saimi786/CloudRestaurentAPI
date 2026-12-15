@@ -1,4 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
+using CloudRestaurent.Modules.Catalog.Application.Recipes.Common;
+using CloudRestaurent.Modules.Catalog.Domain.Recipes;
 using CloudRestaurent.Modules.Sales.Domain;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +17,7 @@ public sealed record MenuEngineeringRow(
     /// <summary>What one unit contributes after its cost. Null when the product has no cost price.</summary>
     decimal? UnitMargin,
     decimal? TotalMargin,
-    /// <summary>Star, Plowhorse, Puzzle or Dog; "No cost" when margin can't be worked out.</summary>
+    /// <summary>Star, Plowhorse, Puzzle or Dog; "No cost" when neither the product nor its recipe gives a cost.</summary>
     string Class);
 
 public sealed record MenuEngineeringDto(
@@ -39,7 +41,8 @@ public sealed record MenuEngineeringDto(
 public sealed record GetMenuEngineeringQuery(DateTimeOffset From, DateTimeOffset To, Guid? BranchId)
     : IRequest<MenuEngineeringDto>;
 
-public sealed class GetMenuEngineeringHandler(IAppDbContext db, ICurrentUser currentUser)
+public sealed class GetMenuEngineeringHandler(
+    IAppDbContext db, ICurrentUser currentUser, RecipeCostCalculator recipeCosting)
     : IRequestHandler<GetMenuEngineeringQuery, MenuEngineeringDto>
 {
     public async Task<MenuEngineeringDto> Handle(GetMenuEngineeringQuery request, CancellationToken ct)
@@ -74,10 +77,27 @@ public sealed class GetMenuEngineeringHandler(IAppDbContext db, ICurrentUser cur
             return new MenuEngineeringDto(request.From, request.To, 0, 0, []);
 
         var ids = sold.Select(s => s.ProductId).ToList();
-        var products = await db.Set<Product>().AsNoTracking()
+        var productRows = await db.Set<Product>().AsNoTracking()
             .Where(p => ids.Contains(p.Id))
-            .Select(p => new { p.Id, p.Sku, p.Name, Cost = EF.Property<decimal?>(p, "CostPriceAmount") })
-            .ToDictionaryAsync(p => p.Id, ct);
+            .Select(p => new { p.Id, p.Sku, p.Name, OwnCost = EF.Property<decimal?>(p, "CostPriceAmount") })
+            .ToListAsync(ct);
+
+        // A dish made from a recipe costs what its ingredients cost. That is used when
+        // the dish has no cost price of its own, which is the normal case for menu items.
+        var recipeOf = (await db.Set<Recipe>().AsNoTracking()
+                .Where(r => r.IsActive && ids.Contains(r.ProductId))
+                .Select(r => new { r.Id, r.ProductId })
+                .ToListAsync(ct))
+            .GroupBy(r => r.ProductId).ToDictionary(g => g.Key, g => g.First().Id);
+        var recipeCosts = await recipeCosting.ComputeAsync(recipeOf.Values.ToList(), ct);
+        decimal? RecipeCost(Guid productId) =>
+            recipeOf.TryGetValue(productId, out var rid)
+            && recipeCosts.TryGetValue(rid, out var rc) && rc.Complete
+                ? Math.Round(rc.CostPerPortion, 2) : null;
+
+        var products = productRows.ToDictionary(
+            p => p.Id,
+            p => new { p.Id, p.Sku, p.Name, Cost = p.OwnCost ?? RecipeCost(p.Id) });
 
         var totalQty = sold.Sum(s => s.Quantity);
         var popularity = Math.Round(100m / sold.Count * 0.7m, 2);

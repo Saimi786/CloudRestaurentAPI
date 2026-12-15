@@ -10,6 +10,11 @@ public enum KitchenTicketStatus
     Served    = 3    // delivered to customer / closed
 }
 
+/// <summary>
+/// One "send to kitchen": the items the kitchen was told about in one go. An order that is
+/// added to during the meal gets a ticket per round, so the cooks see only what is new, and
+/// a ticket lives until the kitchen says it is done — paying the bill does not remove it.
+/// </summary>
 public class KitchenTicket : AuditableEntity<Guid>, ITenantScoped
 {
     public Guid TenantId { get; set; }
@@ -20,6 +25,16 @@ public class KitchenTicket : AuditableEntity<Guid>, ITenantScoped
     public DateTimeOffset? ReadyAt { get; private set; }
     public DateTimeOffset? ServedAt { get; private set; }
 
+    /// <summary>Which round of the order this is: 1 for the first send, 2 for the first add-on…</summary>
+    public int Sequence { get; private set; }
+
+    /// <summary>
+    /// When a till took this ticket's slip to print. Null means nobody has printed it yet
+    /// (it was raised by something other than the Kitchen button — an item taken off, an
+    /// accepted online order), so the next till that asks gets it.
+    /// </summary>
+    public DateTimeOffset? PrintedAt { get; private set; }
+
     /// <summary>
     /// Comma-separated GUIDs of stations that have bumped (marked their portion ready).
     /// Stored as a string to keep the schema simple — lists are short (≤ ~6 stations per ticket).
@@ -28,8 +43,9 @@ public class KitchenTicket : AuditableEntity<Guid>, ITenantScoped
 
     private KitchenTicket() { }
 
-    public KitchenTicket(Guid id, Guid tenantId, Guid orderId, Guid branchId)
+    public KitchenTicket(Guid id, Guid tenantId, Guid orderId, Guid branchId, int sequence = 1)
     {
+        Sequence = sequence;
         Id = id;
         TenantId = tenantId;
         OrderId = orderId;
@@ -52,6 +68,8 @@ public class KitchenTicket : AuditableEntity<Guid>, ITenantScoped
         if (next == KitchenTicketStatus.Ready) ReadyAt = DateTimeOffset.UtcNow;
         if (next == KitchenTicketStatus.Served) ServedAt = DateTimeOffset.UtcNow;
     }
+
+    public void MarkPrinted() => PrintedAt ??= DateTimeOffset.UtcNow;
 
     /// <summary>Force-mark the ticket as Served. Used when the parent Order is closed.</summary>
     public void MarkServed()

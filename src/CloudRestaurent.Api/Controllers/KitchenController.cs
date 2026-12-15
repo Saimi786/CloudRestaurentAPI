@@ -1,7 +1,6 @@
 using CloudRestaurent.Modules.Sales.Application.Kitchen.Commands;
 using CloudRestaurent.Modules.Sales.Application.Kitchen.Dtos;
 using CloudRestaurent.Modules.Sales.Application.Kitchen.Queries;
-using CloudRestaurent.Modules.Sales.Application.KitchenPrinting;
 using BumpKitchenStationCommand = CloudRestaurent.Modules.Sales.Application.Kitchen.Commands.BumpKitchenStationCommand;
 using CloudRestaurent.Modules.Restaurant.Domain;
 using CloudRestaurent.Infrastructure.Identity;
@@ -42,8 +41,4 @@ public sealed class KitchenController(IMediator mediator) : ControllerBase
     public async Task<ActionResult<KitchenTicketDto>> Bump(
         Guid id, [FromBody] BumpBody body, CancellationToken ct) =>
         Ok(await mediator.Send(new BumpKitchenStationCommand(id, body.StationId, body.Unbump), ct));
-
-    [HttpPost("tickets/{id:guid}/fire")]
-    public async Task<ActionResult<FireKitchenTicketResult>> Fire(Guid id, CancellationToken ct) =>
-        Ok(await mediator.Send(new FireKitchenTicketCommand(id), ct));
 }

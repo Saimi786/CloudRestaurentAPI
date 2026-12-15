@@ -1,3 +1,4 @@
+using CloudRestaurent.Infrastructure.Identity;
 using CloudRestaurent.Modules.Sales.Application.Refunds;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -14,6 +15,8 @@ public sealed class RefundsController(IMediator mediator) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<RefundDto>>> List(Guid orderId, CancellationToken ct) =>
         Ok(await mediator.Send(new GetRefundsForOrderQuery(orderId), ct));
 
+    // Money back to a customer is a manager's decision.
+    [Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin},{AppRoles.BranchManager}")]
     [HttpPost]
     public async Task<ActionResult<RefundDto>> Create(
         Guid orderId, [FromBody] RefundOrderBody body, CancellationToken ct) =>

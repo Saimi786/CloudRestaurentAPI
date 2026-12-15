@@ -1,3 +1,4 @@
+using CloudRestaurent.Modules.Sales.Application.Kitchen.Common;
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Modules.Sales.Application.Common;
@@ -87,7 +88,7 @@ public sealed class SetOrderLineQuantityHandler(
 public sealed record ClearOrderLinesCommand(Guid OrderId) : IRequest<OrderDto>;
 
 public sealed class ClearOrderLinesHandler(
-    IAppDbContext db, ICurrentUser currentUser, PromotionRecomputer promotions)
+    IAppDbContext db, ICurrentUser currentUser, PromotionRecomputer promotions, KitchenDispatcher kitchen)
     : IRequestHandler<ClearOrderLinesCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(ClearOrderLinesCommand request, CancellationToken ct)
@@ -103,9 +104,12 @@ public sealed class ClearOrderLinesHandler(
         var lines = await db.Set<OrderLine>().Where(l => l.OrderId == order.Id).ToListAsync(ct);
         if (lines.Count > 0)
         {
+            var cancel = await kitchen.CancelAsync(order, lines, ct);
+
             // Cascade delete pulls the child modifiers along.
             db.Set<OrderLine>().RemoveRange(lines);
             await db.SaveChangesAsync(ct);
+            await kitchen.NotifyAsync(cancel, ct);
         }
 
         order.RecomputeTotals([]);

@@ -13,7 +13,8 @@ public sealed record CreateKitchenStationCommand(
     Guid BranchId,
     string Name,
     int DisplayOrder,
-    string? Description) : IRequest<KitchenStationDto>;
+    string? Description,
+    string? PrinterName = null) : IRequest<KitchenStationDto>;
 
 public sealed class CreateKitchenStationValidator : AbstractValidator<CreateKitchenStationCommand>
 {
@@ -23,6 +24,7 @@ public sealed class CreateKitchenStationValidator : AbstractValidator<CreateKitc
         RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
         RuleFor(x => x.DisplayOrder).GreaterThanOrEqualTo(0);
         RuleFor(x => x.Description).MaximumLength(500);
+        RuleFor(x => x.PrinterName).MaximumLength(200);
     }
 }
 
@@ -49,12 +51,13 @@ public sealed class CreateKitchenStationHandler(IAppDbContext db, ITenantContext
         var station = new KitchenStation(
             Guid.NewGuid(), tenantId, request.BranchId,
             request.Name, request.DisplayOrder, request.Description);
+        station.SetPrinter(request.PrinterName);
         db.Set<KitchenStation>().Add(station);
         await db.SaveChangesAsync(ct);
 
         return new KitchenStationDto(
             station.Id, station.BranchId, branch.Name,
             station.Name, station.DisplayOrder, station.Description, station.IsActive,
-            station.PrinterIpAddress, station.PrinterPort);
+            station.PrinterName);
     }
 }

@@ -8,5 +8,4 @@ public sealed record KitchenStationDto(
     int DisplayOrder,
     string? Description,
     bool IsActive,
-    string? PrinterIpAddress = null,
-    int? PrinterPort = null);
+    string? PrinterName = null);

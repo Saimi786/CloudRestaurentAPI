@@ -17,7 +17,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Kitchen.Commands;
 public sealed record BumpKitchenStationCommand(Guid TicketId, Guid StationId, bool Unbump = false)
     : IRequest<KitchenTicketDto>;
 
-public sealed class BumpKitchenStationHandler(IAppDbContext db, IKitchenNotifier kitchen)
+public sealed class BumpKitchenStationHandler(IAppDbContext db, IKitchenNotifier kitchen, ICurrentUser currentUser)
     : IRequestHandler<BumpKitchenStationCommand, KitchenTicketDto>
 {
     public async Task<KitchenTicketDto> Handle(BumpKitchenStationCommand request, CancellationToken ct)
@@ -25,6 +25,7 @@ public sealed class BumpKitchenStationHandler(IAppDbContext db, IKitchenNotifier
         var ticket = await db.Set<KitchenTicket>().FirstOrDefaultAsync(t => t.Id == request.TicketId, ct)
             ?? throw new NotFoundException("KitchenTicket", request.TicketId);
 
+        currentUser.EnsureCanAccess(ticket.BranchId);
         if (ticket.Status == KitchenTicketStatus.Served)
             throw new BusinessRuleException("Ticket is already served.");
 
@@ -37,13 +38,9 @@ public sealed class BumpKitchenStationHandler(IAppDbContext db, IKitchenNotifier
 
         // Compute which stations are actually involved in this ticket
         // (distinct kitchen-station IDs from the categories of each line's product).
-        var involved = await (
-            from l in db.Set<OrderLine>().AsNoTracking()
-            where l.OrderId == ticket.OrderId
-            join p in db.Set<Product>().AsNoTracking() on l.ProductId equals p.Id
-            join c in db.Set<Category>().AsNoTracking() on p.CategoryId equals c.Id
-            where c.KitchenStationId != null
-            select c.KitchenStationId!.Value)
+        var involved = await db.Set<KitchenTicketLine>().AsNoTracking()
+            .Where(l => l.KitchenTicketId == ticket.Id && l.KitchenStationId != null)
+            .Select(l => l.KitchenStationId!.Value)
             .Distinct().ToListAsync(ct);
 
         if (!involved.Contains(request.StationId))

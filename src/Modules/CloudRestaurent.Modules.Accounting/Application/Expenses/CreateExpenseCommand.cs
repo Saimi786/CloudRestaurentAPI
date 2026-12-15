@@ -73,8 +73,10 @@ public sealed class CreateExpenseHandler(
                     s.Status == ShiftStatus.Open &&
                     s.OpenedByUserId == userId &&
                     s.BranchId == request.BranchId, ct);
-            shift?.RecordMovement(ShiftMovementType.PaidOut, request.Amount, expense.Id,
-                request.Reference, request.Description);
+            if (shift is not null)
+                db.Set<CashRegisterShiftMovement>().Add(shift.RecordMovement(
+                    ShiftMovementType.PaidOut, request.Amount, expense.Id,
+                    request.Reference, request.Description));
         }
 
         await db.SaveChangesAsync(ct);

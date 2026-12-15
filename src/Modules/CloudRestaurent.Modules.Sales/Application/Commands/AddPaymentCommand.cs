@@ -38,6 +38,19 @@ public sealed class AddPaymentHandler(IAppDbContext db, ICurrentUser user)
         if (order.Status != OrderStatus.Open)
             throw new BusinessRuleException("Cannot add payment to a non-open order.");
 
+        user.EnsureCanAccess(order.BranchId);
+
+        var paidBefore = await db.Set<Payment>().AsNoTracking()
+            .Where(p => p.OrderId == order.Id)
+            .SumAsync(p => (decimal?)p.Amount.Amount, ct) ?? 0m;
+        var owing = Math.Max(0m, order.GrandTotalAmount - paidBefore);
+
+        // Only cash can be over-tendered: the difference goes back as change. A card or
+        // transfer for more than the bill is a keying mistake.
+        if (request.Method != PaymentMethod.Cash && request.Amount > owing + 0.0001m)
+            throw new BusinessRuleException(
+                $"Only {owing:0.00} is owing on this order; a {request.Method} payment cannot be for more than that.");
+
         var paymentId = Guid.NewGuid();
         db.Set<Payment>().Add(new Payment(
             paymentId, order.Id, request.Method,
@@ -55,9 +68,12 @@ public sealed class AddPaymentHandler(IAppDbContext db, ICurrentUser user)
                     s.Status == ShiftStatus.Open &&
                     s.OpenedByUserId == userId &&
                     s.BranchId == order.BranchId, ct);
-            if (shift is not null)
+            // The drawer keeps what was owed, not what was handed over: the rest left it
+            // again as change.
+            var kept = Math.Min(request.Amount, owing);
+            if (shift is not null && kept > 0)
                 db.Set<CashRegisterShiftMovement>().Add(shift.RecordMovement(
-                    ShiftMovementType.Sale, request.Amount, paymentId,
+                    ShiftMovementType.Sale, kept, paymentId,
                     order.OrderNumber, $"Order {order.OrderNumber ?? order.Id.ToString()}"));
         }
 

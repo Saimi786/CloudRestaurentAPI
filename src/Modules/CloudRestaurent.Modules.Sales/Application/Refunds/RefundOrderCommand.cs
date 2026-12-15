@@ -45,6 +45,7 @@ public sealed class RefundOrderHandler(
             .FirstOrDefaultAsync(o => o.Id == request.OrderId, ct)
             ?? throw new NotFoundException("Order", request.OrderId);
 
+        user.EnsureCanAccess(order.BranchId);
         if (order.Status != OrderStatus.Closed)
             throw new BusinessRuleException("Only closed orders can be refunded.");
 
@@ -71,12 +72,24 @@ public sealed class RefundOrderHandler(
                 .Select(p => new { p.Id, p.UnitId })
                 .ToDictionaryAsync(p => p.Id, p => p.UnitId, ct);
 
+            // What earlier refunds already took back, so the same items can't be returned twice.
+            var returned = (await (
+                    from line in db.Set<RefundLine>().AsNoTracking()
+                    join r in db.Set<Refund>().AsNoTracking() on line.RefundId equals r.Id
+                    where r.OrderId == order.Id
+                    select new { line.OrderLineId, line.Quantity }).ToListAsync(ct))
+                .GroupBy(x => x.OrderLineId).ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+
             foreach (var rl in request.Lines)
             {
                 var orderLine = order.Lines.FirstOrDefault(l => l.Id == rl.OrderLineId)
                     ?? throw new BusinessRuleException($"OrderLine {rl.OrderLineId} not on this order.");
-                if (rl.Quantity <= 0 || rl.Quantity > orderLine.Quantity)
-                    throw new BusinessRuleException("Return qty must be > 0 and ≤ original line qty.");
+                var before = returned.GetValueOrDefault(orderLine.Id);
+                if (rl.Quantity <= 0 || before + rl.Quantity > orderLine.Quantity)
+                    throw new BusinessRuleException(before > 0
+                        ? $"{orderLine.ProductName}: {before:0.##} of {orderLine.Quantity:0.##} already returned, so at most {orderLine.Quantity - before:0.##} more can be."
+                        : "Return qty must be > 0 and ≤ original line qty.");
+                returned[orderLine.Id] = before + rl.Quantity;
 
                 refund.AddLine(orderLine.Id, orderLine.ProductId, rl.Quantity, rl.Restock);
 

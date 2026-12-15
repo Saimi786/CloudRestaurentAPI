@@ -11,7 +11,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Kitchen.Commands;
 public sealed record AdvanceKitchenTicketCommand(Guid Id, KitchenTicketStatus Next)
     : IRequest<KitchenTicketDto>;
 
-public sealed class AdvanceKitchenTicketHandler(IAppDbContext db, IKitchenNotifier notifier)
+public sealed class AdvanceKitchenTicketHandler(IAppDbContext db, IKitchenNotifier notifier, ICurrentUser currentUser)
     : IRequestHandler<AdvanceKitchenTicketCommand, KitchenTicketDto>
 {
     public async Task<KitchenTicketDto> Handle(AdvanceKitchenTicketCommand request, CancellationToken ct)
@@ -19,6 +19,7 @@ public sealed class AdvanceKitchenTicketHandler(IAppDbContext db, IKitchenNotifi
         var ticket = await db.Set<KitchenTicket>().FirstOrDefaultAsync(t => t.Id == request.Id, ct)
             ?? throw new NotFoundException("KitchenTicket", request.Id);
 
+        currentUser.EnsureCanAccess(ticket.BranchId);
         try { ticket.Advance(request.Next); }
         catch (InvalidOperationException ex) { throw new BusinessRuleException(ex.Message); }
 

@@ -47,7 +47,7 @@ public sealed class CashRegistersController(IMediator mediator) : ControllerBase
 }
 
 [ApiController]
-[Authorize]
+[Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier}")]
 [Route("api/v1/cash-register-shifts")]
 public sealed class CashRegisterShiftsController(IMediator mediator) : ControllerBase
 {

@@ -22,7 +22,7 @@ public sealed class GetKitchenStationByIdHandler(IAppDbContext db)
             select new KitchenStationDto(
                 s.Id, s.BranchId, br.Name,
                 s.Name, s.DisplayOrder, s.Description, s.IsActive,
-                s.PrinterIpAddress, s.PrinterPort))
+                s.PrinterName))
             .FirstOrDefaultAsync(ct)
             ?? throw new NotFoundException("KitchenStation", request.Id);
         return dto;

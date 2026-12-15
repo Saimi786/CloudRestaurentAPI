@@ -103,12 +103,9 @@ public sealed class OpenOrderHandler(
 
         db.Set<Order>().Add(order);
 
-        // Auto-create the kitchen ticket so the kitchen sees the order the moment it's opened.
-        var ticket = new KitchenTicket(Guid.NewGuid(), tenantId, order.Id, branch.Id);
-        db.Set<KitchenTicket>().Add(ticket);
-
+        // Nothing goes to the kitchen yet: an empty ticket is not an order. The kitchen
+        // hears about it when items are sent (see SendToKitchenCommand).
         await db.SaveChangesAsync(ct);
-        await kitchen.TicketChangedAsync(tenantId, branch.Id, ticket.Id, ct);
 
         return await OrderDtoBuilder.BuildAsync(db, order, ct);
     }

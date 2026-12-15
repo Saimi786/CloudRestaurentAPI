@@ -9,7 +9,8 @@ namespace CloudRestaurent.Infrastructure.Identity;
 public sealed class RoleAdminService(
     RoleManager<AppRole> roleManager,
     UserManager<AppUser> userManager,
-    AppDbContext db) : IRoleAdminService
+    AppDbContext db,
+    ICurrentUser currentUser) : IRoleAdminService
 {
     private static readonly HashSet<string> BuiltInNames =
         new(AppRoles.All, StringComparer.OrdinalIgnoreCase);
@@ -77,6 +78,12 @@ public sealed class RoleAdminService(
 
         var isBuiltIn = BuiltInNames.Contains(role.Name!);
         name = name.Trim();
+
+        // A built-in role is one row shared by every business on the platform, so one
+        // business must not be able to rewrite what a Cashier may do for all the others.
+        if (isBuiltIn && !currentUser.IsInRole(AppRoles.SuperAdmin))
+            throw new BusinessRuleException(
+                "Built-in roles are the same for every business and can only be changed by the platform operator.");
 
         // Built-in roles: name is fixed (it's how authorization claims line up with
         // AppRoles.SuperAdmin etc.). Permissions remain editable so admins can tune them.
@@ -156,8 +163,13 @@ public sealed class RoleAdminService(
         await db.SaveChangesAsync(ct);
     }
 
-    private static IReadOnlyList<string> ValidatePermissions(IReadOnlyList<string> permissions)
+    private IReadOnlyList<string> ValidatePermissions(IReadOnlyList<string> permissions)
     {
+        // Platform permissions reach across every business; only the operator hands them out.
+        if (!currentUser.IsInRole(AppRoles.SuperAdmin) &&
+            permissions.Any(x => x.StartsWith("Platform.", StringComparison.OrdinalIgnoreCase)))
+            throw new BusinessRuleException("Platform permissions cannot be granted from a business account.");
+
         var catalog = AppPermissions.All.ToHashSet(StringComparer.Ordinal);
         var unique = permissions.Distinct(StringComparer.Ordinal).ToList();
         var unknown = unique.Where(p => !catalog.Contains(p)).ToList();

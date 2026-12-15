@@ -116,6 +116,12 @@ public sealed class SyncOfflineSaleHandler(IAppDbContext db, ICurrentUser curren
                 dto = await sender.Send(new OverrideLinePriceCommand(dto.Id, added.Id, line.UnitPrice), ct);
         }
 
+        // This sale already happened: the kitchen made it from the till's own slip. Record
+        // it as sent so nothing turns up on the kitchen's screen hours later.
+        foreach (var syncedLine in await db.Set<OrderLine>().Where(l => l.OrderId == dto.Id).ToListAsync(ct))
+            syncedLine.MarkSentToKitchen();
+        await db.SaveChangesAsync(ct);
+
         foreach (var p in request.Payments ?? [])
             dto = await sender.Send(new AddPaymentCommand(dto.Id, p.Method, p.Amount, p.Reference), ct);
 

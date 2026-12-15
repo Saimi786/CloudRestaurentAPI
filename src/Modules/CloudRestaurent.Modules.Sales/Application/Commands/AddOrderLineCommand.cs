@@ -35,13 +35,14 @@ public sealed class AddOrderLineValidator : AbstractValidator<AddOrderLineComman
 
 public sealed class AddOrderLineHandler(
     IAppDbContext db, IPriceResolver priceResolver, PromotionRecomputer promotions,
-    StockAvailabilityChecker stockCheck)
+    StockAvailabilityChecker stockCheck, ICurrentUser currentUser)
     : IRequestHandler<AddOrderLineCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(AddOrderLineCommand request, CancellationToken ct)
     {
         var order = await db.Set<Order>().FirstOrDefaultAsync(o => o.Id == request.OrderId, ct)
             ?? throw new NotFoundException("Order", request.OrderId);
+        currentUser.EnsureCanAccess(order.BranchId);
 
         if (order.Status != OrderStatus.Open)
             throw new BusinessRuleException("Cannot add lines to a non-open order.");

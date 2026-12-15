@@ -6,7 +6,12 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Sales.Application.Reports;
 
 public sealed record GetSalesSummaryQuery(
-    DateTimeOffset From, DateTimeOffset To, Guid? BranchId)
+    DateTimeOffset From, DateTimeOffset To, Guid? BranchId,
+    /// <summary>
+    /// The viewer's offset from UTC in minutes (Pakistan = 300). Sales are grouped into
+    /// days on that clock; without it a sale at 2 a.m. local lands on the previous day.
+    /// </summary>
+    int UtcOffsetMinutes = 0)
     : IRequest<SalesSummaryDto>;
 
 public sealed class GetSalesSummaryHandler(IAppDbContext db)
@@ -23,13 +28,14 @@ public sealed class GetSalesSummaryHandler(IAppDbContext db)
 
         var rows = await orders
             .Select(o => new {
-                Day = o.ClosedAt!.Value.UtcDateTime.Date,
+                ClosedAt = o.ClosedAt!.Value,
                 o.SubtotalAmount, o.TaxAmount, o.DiscountAmount, o.GrandTotalAmount
             })
             .ToListAsync(ct);
+        var offset = TimeSpan.FromMinutes(Math.Clamp(request.UtcOffsetMinutes, -14 * 60, 14 * 60));
 
         var byDay = rows
-            .GroupBy(r => r.Day)
+            .GroupBy(r => r.ClosedAt.ToOffset(offset).Date)
             .OrderBy(g => g.Key)
             .Select(g => new SalesByDayRow(
                 DateOnly.FromDateTime(g.Key),
@@ -37,7 +43,9 @@ public sealed class GetSalesSummaryHandler(IAppDbContext db)
                 g.Sum(x => x.SubtotalAmount),
                 g.Sum(x => x.TaxAmount),
                 g.Sum(x => x.DiscountAmount),
-                g.Sum(x => x.GrandTotalAmount)))
+                g.Sum(x => x.GrandTotalAmount),
+                g.Min(x => x.ClosedAt),
+                g.Max(x => x.ClosedAt)))
             .ToList();
 
         var refunds = db.Set<Refund>().AsNoTracking()

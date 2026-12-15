@@ -80,7 +80,12 @@ public sealed record OrderDto(
     Guid? ServiceStaffId = null,
     string? ServiceStaffName = null,
     /// <summary>Where a delivery order is going. Null until an address is recorded.</summary>
-    OrderDeliveryDto? Delivery = null);
+    OrderDeliveryDto? Delivery = null,
+    /// <summary>
+    /// True when the kitchen is owed a slip no till has printed yet — an item taken off after
+    /// it was sent, or an online order accepted elsewhere.
+    /// </summary>
+    bool KitchenSlipPending = false);
 
 public sealed record OrderDeliveryDto(
     Guid Id, string Address, string? ContactName, string? ContactPhone, string? Notes,

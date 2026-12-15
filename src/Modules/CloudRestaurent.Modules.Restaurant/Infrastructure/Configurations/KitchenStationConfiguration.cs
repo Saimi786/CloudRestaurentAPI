@@ -14,6 +14,7 @@ public sealed class KitchenStationConfiguration : IEntityTypeConfiguration<Kitch
         builder.Property(s => s.Name).HasMaxLength(100).IsRequired();
         builder.Property(s => s.Description).HasMaxLength(500);
         builder.Property(s => s.PrinterIpAddress).HasMaxLength(50);
+        builder.Property(s => s.PrinterName).HasMaxLength(200);
 
         builder.HasIndex(s => new { s.TenantId, s.BranchId, s.Name }).IsUnique();
         builder.HasIndex(s => s.BranchId);

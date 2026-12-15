@@ -49,12 +49,19 @@ public sealed class UpdateRecipeHandler(IAppDbContext db, RecipeCostCalculator c
         var recipe = await db.Set<Recipe>().FirstOrDefaultAsync(r => r.Id == request.Id, ct)
             ?? throw new NotFoundException("Recipe", request.Id);
 
-        // Bulk-delete old child rows in SQL (avoids change-tracker conflicts).
-        await db.Set<RecipeIngredient>().Where(i => i.RecipeId == recipe.Id).ExecuteDeleteAsync(ct);
-        await db.Set<RecipeStep>().Where(s => s.RecipeId == recipe.Id).ExecuteDeleteAsync(ct);
-
+        // Check the new ingredients first. The old rows are only removed in the same
+        // save as the new ones go in: deleting them up front meant an edit that was then
+        // refused (wrong unit, unknown product) left the recipe with no ingredients at
+        // all, and the dish silently stopped using stock.
         var newIngredients = await RecipeIngredientValidator.ValidateAndBuildAsync(
             db, recipe.Id, request.Ingredients, ct);
+
+        var oldIngredients = await db.Set<RecipeIngredient>()
+            .Where(i => i.RecipeId == recipe.Id).ToListAsync(ct);
+        var oldSteps = await db.Set<RecipeStep>()
+            .Where(s => s.RecipeId == recipe.Id).ToListAsync(ct);
+        db.Set<RecipeIngredient>().RemoveRange(oldIngredients);
+        db.Set<RecipeStep>().RemoveRange(oldSteps);
         db.Set<RecipeIngredient>().AddRange(newIngredients);
 
         if (request.Steps is { Count: > 0 })

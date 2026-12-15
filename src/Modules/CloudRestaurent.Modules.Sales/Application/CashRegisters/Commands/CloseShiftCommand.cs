@@ -35,6 +35,10 @@ public sealed class CloseShiftHandler(IAppDbContext db, ICurrentUser user, IMedi
             .FirstOrDefaultAsync(s => s.Id == request.Id, ct)
             ?? throw new NotFoundException("CashRegisterShift", request.Id);
 
+        ShiftAccess.Ensure(user, shift);
+        if (shift.Status != ShiftStatus.Open)
+            throw new BusinessRuleException("This shift is already closed.");
+
         shift.Close(userId, request.DeclaredClosingAmount, request.Notes);
         await db.SaveChangesAsync(ct);
 
@@ -61,7 +65,7 @@ public sealed class AddShiftMovementValidator : AbstractValidator<AddShiftMoveme
     }
 }
 
-public sealed class AddShiftMovementHandler(IAppDbContext db) : IRequestHandler<AddShiftMovementCommand>
+public sealed class AddShiftMovementHandler(IAppDbContext db, ICurrentUser user) : IRequestHandler<AddShiftMovementCommand>
 {
     public async Task Handle(AddShiftMovementCommand request, CancellationToken ct)
     {
@@ -70,8 +74,27 @@ public sealed class AddShiftMovementHandler(IAppDbContext db) : IRequestHandler<
             .FirstOrDefaultAsync(s => s.Id == request.ShiftId, ct)
             ?? throw new NotFoundException("CashRegisterShift", request.ShiftId);
 
+        ShiftAccess.Ensure(user, shift);
+        if (shift.Status != ShiftStatus.Open)
+            throw new BusinessRuleException("This shift is closed; cash can no longer be moved on it.");
+
         db.Set<CashRegisterShiftMovement>().Add(
             shift.RecordMovement(request.Type, request.Amount, sourceId: null, request.Reference, request.Notes));
         await db.SaveChangesAsync(ct);
+    }
+}
+
+/// <summary>
+/// A drawer is its cashier's responsibility: only they, or a manager of that branch, may
+/// close it or move cash in and out of it.
+/// </summary>
+internal static class ShiftAccess
+{
+    public static void Ensure(ICurrentUser user, CashRegisterShift shift)
+    {
+        user.EnsureCanAccess(shift.BranchId);
+        var manager = user.IsInRole("SuperAdmin") || user.IsInRole("TenantAdmin") || user.IsInRole("BranchManager");
+        if (!manager && user.UserId != shift.OpenedByUserId)
+            throw new ForbiddenException("This is another cashier's shift. Ask a manager.");
     }
 }

@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin},{AppRoles.BranchManager}")]
 [Route("api/v1/reports")]
 public sealed class ReportsController(IMediator mediator) : ControllerBase
 {
@@ -18,8 +18,9 @@ public sealed class ReportsController(IMediator mediator) : ControllerBase
         [FromQuery] DateTimeOffset from,
         [FromQuery] DateTimeOffset to,
         [FromQuery] Guid? branchId,
-        CancellationToken ct) =>
-        Ok(await mediator.Send(new GetSalesSummaryQuery(from, to, branchId), ct));
+        CancellationToken ct,
+        [FromQuery] int utcOffsetMinutes = 0) =>
+        Ok(await mediator.Send(new GetSalesSummaryQuery(from, to, branchId, utcOffsetMinutes), ct));
 
     [HttpGet("top-products")]
     public async Task<ActionResult<IReadOnlyList<TopProductRow>>> TopProducts(
@@ -58,6 +59,7 @@ public sealed class ReportsController(IMediator mediator) : ControllerBase
         CancellationToken ct) =>
         Ok(await mediator.Send(new GetMenuEngineeringQuery(from, to, branchId), ct));
 
+    [Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.InventoryManager}")]
     [HttpGet("stock-valuation")]
     public async Task<ActionResult<StockValuationDto>> StockValuation(
         [FromQuery] Guid? branchId, CancellationToken ct) =>

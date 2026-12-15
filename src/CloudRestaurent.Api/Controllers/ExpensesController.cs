@@ -1,3 +1,4 @@
+using CloudRestaurent.Infrastructure.Identity;
 using CloudRestaurent.Modules.Accounting.Application.Expenses;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -6,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace CloudRestaurent.Api.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier}")]
 [Route("api/v1/expenses")]
 public sealed class ExpensesController(IMediator mediator) : ControllerBase
 {

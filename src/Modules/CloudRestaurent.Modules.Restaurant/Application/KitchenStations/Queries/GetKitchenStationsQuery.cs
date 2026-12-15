@@ -37,7 +37,7 @@ public sealed class GetKitchenStationsHandler(IAppDbContext db, ICurrentUser cur
             select new KitchenStationDto(
                 s.Id, s.BranchId, br.Name,
                 s.Name, s.DisplayOrder, s.Description, s.IsActive,
-                s.PrinterIpAddress, s.PrinterPort))
+                s.PrinterName))
             .ToListAsync(ct);
     }
 }

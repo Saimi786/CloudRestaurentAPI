@@ -75,6 +75,9 @@ internal static class OrderDtoBuilder
                     d.Status, d.Status.ToString(), d.RiderName))
                 .FirstOrDefaultAsync(ct);
 
+        var slipPending = await db.Set<CloudRestaurent.Modules.Restaurant.Domain.KitchenTicket>().AsNoTracking()
+            .AnyAsync(t => t.OrderId == order.Id && t.PrintedAt == null, ct);
+
         return new OrderDto(
             order.Id, order.OrderNumber,
             order.BranchId, branch.Name,
@@ -91,6 +94,6 @@ internal static class OrderDtoBuilder
             lineDtos, payments, promotions,
             order.HeldAt, order.HoldNote,
             order.ServiceStaffId, order.ServiceStaffName,
-            delivery);
+            delivery, slipPending);
     }
 }

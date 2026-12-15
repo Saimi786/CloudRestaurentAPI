@@ -2721,6 +2721,10 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<string>("PrinterName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<int?>("PrinterPort")
                         .HasColumnType("int");
 
@@ -2770,8 +2774,14 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("PrintedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<DateTimeOffset?>("ReadyAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
 
                     b.Property<DateTimeOffset?>("ServedAt")
                         .HasColumnType("datetimeoffset");
@@ -2792,14 +2802,56 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OpenedAt");
 
-                    b.HasIndex("OrderId")
-                        .IsUnique();
-
                     b.HasIndex("TenantId");
+
+                    b.HasIndex("OrderId", "Sequence");
 
                     b.HasIndex("TenantId", "BranchId", "Status");
 
                     b.ToTable("KitchenTickets", (string)null);
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Restaurant.Domain.KitchenTicketLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("KitchenStationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("KitchenTicketId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Modifiers")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KitchenTicketId");
+
+                    b.HasIndex("TenantId");
+
+                    b.HasIndex("TenantId", "KitchenTicketId");
+
+                    b.ToTable("KitchenTicketLines", (string)null);
                 });
 
             modelBuilder.Entity("CloudRestaurent.Modules.Restaurant.Domain.Reservation", b =>
@@ -4338,6 +4390,15 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.HasOne("CloudRestaurent.Modules.Pricing.Domain.MixMatchGroup", null)
                         .WithMany("Products")
                         .HasForeignKey("MixMatchGroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CloudRestaurent.Modules.Restaurant.Domain.KitchenTicketLine", b =>
+                {
+                    b.HasOne("CloudRestaurent.Modules.Restaurant.Domain.KitchenTicket", null)
+                        .WithMany()
+                        .HasForeignKey("KitchenTicketId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -4,7 +4,6 @@ using CloudRestaurent.Modules.Restaurant.Application.KitchenStations.Commands;
 using CloudRestaurent.Modules.Restaurant.Application.KitchenStations.Dtos;
 using CloudRestaurent.Modules.Restaurant.Application.KitchenStations.Queries;
 using CloudRestaurent.Modules.Restaurant.Application.Printing;
-using CloudRestaurent.Modules.Sales.Application.KitchenPrinting;
 using MediatR;
 using CloudRestaurent.Domain.Tenants;
 using Microsoft.AspNetCore.Authorization;
@@ -59,11 +58,4 @@ public sealed class KitchenStationsController(IMediator mediator) : ControllerBa
         await mediator.Send(new DeactivateKitchenStationCommand(id), ct);
         return NoContent();
     }
-
-    public sealed record PrintTicketBody(Guid TicketId);
-
-    [HttpPost("{id:guid}/print")]
-    public async Task<ActionResult<PrintResult>> PrintTicket(
-        Guid id, [FromBody] PrintTicketBody body, CancellationToken ct) =>
-        Ok(await mediator.Send(new PrintKitchenTicketCommand(body.TicketId, id), ct));
 }

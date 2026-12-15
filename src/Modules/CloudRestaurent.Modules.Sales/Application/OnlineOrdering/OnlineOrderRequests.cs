@@ -3,6 +3,7 @@ using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Domain.Tenants;
 using CloudRestaurent.Modules.Sales.Application.Commands;
 using CloudRestaurent.Modules.Sales.Application.Deliveries;
+using CloudRestaurent.Modules.Sales.Application.Kitchen.Common;
 using CloudRestaurent.Modules.Sales.Domain;
 using FluentValidation;
 using MediatR;
@@ -62,7 +63,8 @@ public sealed class GetOnlineOrderRequestsHandler(IAppDbContext db, ICurrentUser
 /// </summary>
 public sealed record AcceptOnlineOrderCommand(Guid Id) : IRequest<OnlineOrderRequestDto>;
 
-public sealed class AcceptOnlineOrderHandler(IAppDbContext db, ICurrentUser currentUser, ISender sender)
+public sealed class AcceptOnlineOrderHandler(
+    IAppDbContext db, ICurrentUser currentUser, ISender sender, KitchenDispatcher kitchen)
     : IRequestHandler<AcceptOnlineOrderCommand, OnlineOrderRequestDto>
 {
     public async Task<OnlineOrderRequestDto> Handle(AcceptOnlineOrderCommand request, CancellationToken ct)
@@ -112,9 +114,16 @@ public sealed class AcceptOnlineOrderHandler(IAppDbContext db, ICurrentUser curr
             await sender.Send(new SetOrderDeliveryCommand(
                 orderId.Value, entity.Address, entity.GuestName, entity.Phone, entity.Notes), ct);
 
+        // Accepting is the go-ahead to cook: the kitchen's screen gets it now, and the next
+        // till to ask for this order's slips prints it.
+        var accepted = await db.Set<Order>().FirstAsync(o => o.Id == orderId.Value, ct);
+        var orderLines = await db.Set<OrderLine>().Where(l => l.OrderId == accepted.Id).ToListAsync(ct);
+        var ticket = await kitchen.FireAsync(accepted, orderLines, ct);
+
         entity.Accept(orderId.Value, orderNumber);
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        await kitchen.NotifyAsync(ticket, ct);
 
         return (await OnlineOrderRequestReader.ToDtosAsync(db, [entity], ct))[0];
     }

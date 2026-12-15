@@ -26,7 +26,8 @@ public sealed class CloseOrderHandler(
     IAppDbContext db,
     ITenantContext tenantContext,
     IKitchenNotifier kitchen,
-    ILedgerPoster ledger)
+    ILedgerPoster ledger,
+    ICurrentUser currentUser)
     : IRequestHandler<CloseOrderCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(CloseOrderCommand request, CancellationToken ct)
@@ -36,6 +37,7 @@ public sealed class CloseOrderHandler(
 
         var order = await db.Set<Order>().FirstOrDefaultAsync(o => o.Id == request.OrderId, ct)
             ?? throw new NotFoundException("Order", request.OrderId);
+        currentUser.EnsureCanAccess(order.BranchId);
 
         if (order.Status != OrderStatus.Open)
             throw new BusinessRuleException($"Order is {order.Status}; only Open orders can be closed.");
@@ -60,8 +62,10 @@ public sealed class CloseOrderHandler(
             .GroupBy(m => m.OrderLineId)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
-        var grandTotal = lines.Sum(l =>
-            (l.UnitPrice + modifierTotals.GetValueOrDefault(l.Id)) * l.Quantity);
+        // What the customer owes is the order's own total: items plus tax, less any
+        // discount, promotion or redeemed points. (Summing the lines alone refused every
+        // discounted bill and let taxed ones close with the tax unpaid.)
+        var grandTotal = order.GrandTotalAmount;
 
         var paidTotal = await db.Set<Payment>().AsNoTracking()
             .Where(p => p.OrderId == order.Id)
@@ -93,12 +97,13 @@ public sealed class CloseOrderHandler(
 
         await DeductRecipeStockAsync(db, tenantId, order, ct);
         await FreeTableIfAssigned(db, order, ct);
-        await AwardLoyaltyIfCustomerAttached(db, order, paidTotal, ct);
-        var ticketId = await MarkKitchenTicketServed(db, order, ct);
+        // Points are earned on what was paid for the bill, not on the note handed over.
+        await AwardLoyaltyIfCustomerAttached(db, order, Math.Min(paidTotal, grandTotal), ct);
+        var served = await MarkReadyTicketsServed(db, order, ct);
 
         await db.SaveChangesAsync(ct);
 
-        if (ticketId is { } tid)
+        if (served is { } tid)
             await kitchen.TicketChangedAsync(tenantId, order.BranchId, tid, ct);
 
         // Post the closed order to the general ledger (idempotent — safe to retry).
@@ -350,7 +355,10 @@ public sealed class CloseOrderHandler(
         if (order.TableId is not { } tid) return;
         var table = await db.Set<RestaurantTable>().FirstOrDefaultAsync(t => t.Id == tid, ct);
         if (table is null) return;
-        if (table.Status == TableStatus.Occupied) table.SetStatus(TableStatus.Available);
+        // Another party's ticket may still be open on this table.
+        var stillInUse = await db.Set<Order>().AsNoTracking()
+            .AnyAsync(o => o.TableId == tid && o.Id != order.Id && o.Status == OrderStatus.Open, ct);
+        if (table.Status == TableStatus.Occupied && !stillInUse) table.SetStatus(TableStatus.Available);
     }
 
     private static async Task AwardLoyaltyIfCustomerAttached(
@@ -374,11 +382,16 @@ public sealed class CloseOrderHandler(
         }
     }
 
-    private static async Task<Guid?> MarkKitchenTicketServed(IAppDbContext db, Order order, CancellationToken ct)
+    /// <summary>
+    /// Paying the bill clears only what the kitchen has already finished. Where customers
+    /// pay first (takeaway, counter service) the food is still to be made, so a ticket the
+    /// kitchen has not marked ready stays on its screen.
+    /// </summary>
+    private static async Task<Guid?> MarkReadyTicketsServed(IAppDbContext db, Order order, CancellationToken ct)
     {
-        var ticket = await db.Set<KitchenTicket>().FirstOrDefaultAsync(t => t.OrderId == order.Id, ct);
-        if (ticket is null) return null;
-        ticket.MarkServed();
-        return ticket.Id;
+        var ready = await db.Set<KitchenTicket>()
+            .Where(t => t.OrderId == order.Id && t.Status == KitchenTicketStatus.Ready).ToListAsync(ct);
+        foreach (var t in ready) t.MarkServed();
+        return ready.Count == 0 ? null : ready[0].Id;
     }
 }

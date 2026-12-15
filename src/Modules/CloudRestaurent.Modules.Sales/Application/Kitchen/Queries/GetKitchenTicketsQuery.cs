@@ -32,26 +32,25 @@ public sealed class GetKitchenTicketsHandler(IAppDbContext db, ICurrentUser curr
         }
         if (!request.IncludeServed) query = query.Where(t => t.Status != KitchenTicketStatus.Served);
 
+        // A kitchen that never clears its screen (or does not use one) must not end up with
+        // last week's tickets on it.
+        var since = DateTimeOffset.UtcNow.AddHours(-24);
+        query = query.Where(t => t.OpenedAt >= since);
+
         // If filtering by station, only return tickets that have at least one line whose
         // product's category routes to that station. Saves the kitchen-grill-station screen
         // from showing tickets that have no grill items on them.
         if (request.StationId is { } stationId)
         {
-            query = query.Where(t =>
-                db.Set<OrderLine>()
-                    .Where(l => l.OrderId == t.OrderId)
-                    .Join(db.Set<Product>(), l => l.ProductId, p => p.Id, (l, p) => p)
-                    .Join(db.Set<Category>(), p => p.CategoryId, c => c.Id, (p, c) => c)
-                    .Any(c => c.KitchenStationId == stationId));
+            query = query.Where(t => db.Set<KitchenTicketLine>()
+                .Any(l => l.KitchenTicketId == t.Id && l.KitchenStationId == stationId));
         }
 
         var tickets = await query
             .OrderBy(t => t.OpenedAt)
             .ToListAsync(ct);
 
-        var dtos = new List<KitchenTicketDto>(tickets.Count);
-        foreach (var t in tickets)
-            dtos.Add(await KitchenTicketDtoBuilder.BuildAsync(db, t, ct));
+        var dtos = await KitchenTicketDtoBuilder.BuildAsync(db, tickets, ct);
 
         // When a station is requested, also filter the per-ticket lines down to lines for that station.
         if (request.StationId is { } sid)

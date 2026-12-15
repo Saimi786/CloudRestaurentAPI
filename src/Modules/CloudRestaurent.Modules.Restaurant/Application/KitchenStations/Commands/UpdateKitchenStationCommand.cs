@@ -14,8 +14,7 @@ public sealed record UpdateKitchenStationCommand(
     string Name,
     int DisplayOrder,
     string? Description,
-    string? PrinterIpAddress = null,
-    int? PrinterPort = null) : IRequest<KitchenStationDto>;
+    string? PrinterName = null) : IRequest<KitchenStationDto>;
 
 public sealed class UpdateKitchenStationValidator : AbstractValidator<UpdateKitchenStationCommand>
 {
@@ -25,8 +24,7 @@ public sealed class UpdateKitchenStationValidator : AbstractValidator<UpdateKitc
         RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
         RuleFor(x => x.DisplayOrder).GreaterThanOrEqualTo(0);
         RuleFor(x => x.Description).MaximumLength(500);
-        RuleFor(x => x.PrinterIpAddress).MaximumLength(50);
-        RuleFor(x => x.PrinterPort).InclusiveBetween(1, 65535).When(x => x.PrinterPort.HasValue);
+        RuleFor(x => x.PrinterName).MaximumLength(200);
     }
 }
 
@@ -45,10 +43,7 @@ public sealed class UpdateKitchenStationHandler(IAppDbContext db)
             throw new ConflictException($"A kitchen station named '{request.Name}' already exists at this branch.");
 
         station.Update(request.Name, request.DisplayOrder, request.Description);
-        // Treat empty string as "clear" so admins can unset a stale IP without deleting the station.
-        station.SetPrinter(
-            string.IsNullOrWhiteSpace(request.PrinterIpAddress) ? null : request.PrinterIpAddress.Trim(),
-            request.PrinterPort);
+        station.SetPrinter(request.PrinterName);
         await db.SaveChangesAsync(ct);
 
         var branchName = await db.Set<Branch>().AsNoTracking()
@@ -57,6 +52,6 @@ public sealed class UpdateKitchenStationHandler(IAppDbContext db)
         return new KitchenStationDto(
             station.Id, station.BranchId, branchName,
             station.Name, station.DisplayOrder, station.Description, station.IsActive,
-            station.PrinterIpAddress, station.PrinterPort);
+            station.PrinterName);
     }
 }

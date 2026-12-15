@@ -28,4 +28,6 @@ public sealed record KitchenTicketDto(
     int MinutesOpen,
     IReadOnlyList<Guid> InvolvedStationIds,
     IReadOnlyList<Guid> BumpedStationIds,
-    IReadOnlyList<KitchenTicketLineDto> Lines);
+    IReadOnlyList<KitchenTicketLineDto> Lines,
+    int Sequence = 1,
+    bool IsCancellation = false);

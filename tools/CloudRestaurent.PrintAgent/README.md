@@ -30,9 +30,10 @@ and go to the PC's default printer.
    `CloudRestaurent.PrintAgent.exe` in the folder that opens. Then run it once now.
    It must run as the person signed in to Windows, because it uses that person's printers.
 
-4. In the POS go to **Settings → Printers**. It should say the agent is running. Pick the
-   kitchen printer for KOT 1 (and KOT 2 if there is a second station), press **Test**,
-   and save.
+4. In the POS go to **Settings → Printers**. It should say the agent is running. Then open
+   **Restaurant → Kitchen Stations**, edit each station, pick its printer, press **Test**
+   and save. Which dishes go to which station is set on each category
+   (**Catalog → Categories**).
 
 The first time, Chrome may ask whether the site may connect to devices on this computer /
 local network. Choose **Allow**.

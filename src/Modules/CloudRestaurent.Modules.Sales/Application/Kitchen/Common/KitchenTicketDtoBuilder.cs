@@ -1,9 +1,8 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
-using CloudRestaurent.Modules.Sales.Application.Kitchen.Dtos;
 using CloudRestaurent.Domain.Companies;
-using CloudRestaurent.Modules.Catalog.Domain;
 using CloudRestaurent.Modules.Restaurant.Domain;
+using CloudRestaurent.Modules.Sales.Application.Kitchen.Dtos;
 using CloudRestaurent.Modules.Sales.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,67 +11,71 @@ namespace CloudRestaurent.Modules.Sales.Application.Kitchen.Common;
 internal static class KitchenTicketDtoBuilder
 {
     public static async Task<KitchenTicketDto> BuildAsync(
-        IAppDbContext db, KitchenTicket ticket, CancellationToken ct)
+        IAppDbContext db, KitchenTicket ticket, CancellationToken ct) =>
+        (await BuildAsync(db, [ticket], ct)).FirstOrDefault()
+        ?? throw new NotFoundException("Order", ticket.OrderId);
+
+    /// <summary>
+    /// Builds many tickets with a fixed number of queries. A ticket whose order no longer
+    /// exists is left out rather than failing the whole screen.
+    /// </summary>
+    public static async Task<List<KitchenTicketDto>> BuildAsync(
+        IAppDbContext db, IReadOnlyList<KitchenTicket> tickets, CancellationToken ct)
     {
-        var order = await db.Set<Order>().AsNoTracking()
-            .FirstOrDefaultAsync(o => o.Id == ticket.OrderId, ct)
-            ?? throw new NotFoundException("Order", ticket.OrderId);
+        if (tickets.Count == 0) return [];
 
-        var branch = await db.Set<Branch>().AsNoTracking()
-            .FirstOrDefaultAsync(b => b.Id == ticket.BranchId, ct)
-            ?? throw new NotFoundException("Branch", ticket.BranchId);
+        var ticketIds = tickets.Select(t => t.Id).ToList();
+        var orderIds = tickets.Select(t => t.OrderId).Distinct().ToList();
+        var branchIds = tickets.Select(t => t.BranchId).Distinct().ToList();
 
-        string? tableCode = null;
-        if (order.TableId is { } tid)
-            tableCode = await db.Set<RestaurantTable>().AsNoTracking()
-                .Where(t => t.Id == tid).Select(t => t.Code).FirstOrDefaultAsync(ct);
-
-        // Pull each line's product, then product's category, then category's kitchen station
-        // — all so the kitchen UI can route lines to the right station screen.
-        var lines = await (
-            from l in db.Set<OrderLine>().AsNoTracking()
-            where l.OrderId == order.Id
-            join p in db.Set<Product>().AsNoTracking() on l.ProductId equals p.Id
-            join c in db.Set<Category>().AsNoTracking() on p.CategoryId equals c.Id
-            select new {
-                l.Id, l.ProductName, l.Quantity, l.Notes,
-                StationId = c.KitchenStationId
-            })
-            .ToListAsync(ct);
-
-        var stationIds = lines.Where(l => l.StationId.HasValue)
-            .Select(l => l.StationId!.Value).Distinct().ToList();
-        var stationNames = stationIds.Count == 0
+        var orders = await db.Set<Order>().AsNoTracking()
+            .Where(o => orderIds.Contains(o.Id))
+            .Select(o => new { o.Id, o.OrderNumber, o.TableId, o.Type })
+            .ToDictionaryAsync(o => o.Id, ct);
+        var branches = await db.Set<Branch>().AsNoTracking()
+            .Where(b => branchIds.Contains(b.Id))
+            .ToDictionaryAsync(b => b.Id, b => b.Name, ct);
+        var tableIds = orders.Values.Where(o => o.TableId != null).Select(o => o.TableId!.Value).Distinct().ToList();
+        var tables = tableIds.Count == 0
             ? new Dictionary<Guid, string>()
-            : await db.Set<KitchenStation>().AsNoTracking()
-                .Where(s => stationIds.Contains(s.Id))
-                .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+            : await db.Set<RestaurantTable>().AsNoTracking()
+                .Where(t => tableIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, t => t.Code, ct);
 
-        var lineIds = lines.Select(l => l.Id).ToList();
-        var modifiers = (await db.Set<OrderLineModifier>().AsNoTracking()
-            .Where(m => lineIds.Contains(m.OrderLineId))
-            .Select(m => new { m.OrderLineId, m.Name })
-            .ToListAsync(ct))
-            .GroupBy(m => m.OrderLineId)
-            .ToDictionary(g => g.Key, g => g.Select(x => x.Name).ToList());
+        var lines = (await db.Set<KitchenTicketLine>().AsNoTracking()
+                .Where(l => ticketIds.Contains(l.KitchenTicketId))
+                .ToListAsync(ct))
+            .ToLookup(l => l.KitchenTicketId);
+        var stations = await db.Set<KitchenStation>().AsNoTracking()
+            .Where(s => branchIds.Contains(s.BranchId))
+            .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
 
-        var lineDtos = lines.Select(l => new KitchenTicketLineDto(
-            l.ProductName, l.Quantity, l.Notes,
-            l.StationId,
-            l.StationId is { } sid ? stationNames.GetValueOrDefault(sid) : null,
-            modifiers.GetValueOrDefault(l.Id, [])
-        )).ToList();
+        var now = DateTimeOffset.UtcNow;
+        var result = new List<KitchenTicketDto>(tickets.Count);
+        foreach (var t in tickets)
+        {
+            if (!orders.TryGetValue(t.OrderId, out var order)) continue;
 
-        var minutesOpen = (int)Math.Round((DateTimeOffset.UtcNow - ticket.OpenedAt).TotalMinutes);
-        var involved = stationIds;
-        var bumped = ticket.GetBumpedStations();
+            var mine = lines[t.Id].ToList();
+            var lineDtos = mine.Select(l => new KitchenTicketLineDto(
+                l.ProductName, l.Quantity, l.Notes, l.KitchenStationId,
+                l.KitchenStationId is { } sid ? stations.GetValueOrDefault(sid) : null,
+                l.ModifierList())).ToList();
+            var involved = mine.Where(l => l.KitchenStationId != null)
+                .Select(l => l.KitchenStationId!.Value).Distinct().ToList();
 
-        return new KitchenTicketDto(
-            ticket.Id, ticket.OrderId, order.OrderNumber,
-            ticket.BranchId, branch.Name, tableCode,
-            order.Type, order.Type.ToString(),
-            ticket.Status, ticket.Status.ToString(),
-            ticket.OpenedAt, ticket.ReadyAt, ticket.ServedAt,
-            minutesOpen, involved, bumped, lineDtos);
+            result.Add(new KitchenTicketDto(
+                t.Id, t.OrderId, order.OrderNumber,
+                t.BranchId, branches.GetValueOrDefault(t.BranchId) ?? "",
+                order.TableId is { } tid ? tables.GetValueOrDefault(tid) : null,
+                order.Type, order.Type.ToString(),
+                t.Status, t.Status.ToString(),
+                t.OpenedAt, t.ReadyAt, t.ServedAt,
+                (int)Math.Round((now - t.OpenedAt).TotalMinutes),
+                involved, t.GetBumpedStations(), lineDtos,
+                t.Sequence,
+                mine.Count > 0 && mine.All(l => l.Quantity < 0)));
+        }
+        return result;
     }
 }

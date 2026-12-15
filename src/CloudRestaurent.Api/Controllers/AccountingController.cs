@@ -1,3 +1,4 @@
+using CloudRestaurent.Infrastructure.Identity;
 using CloudRestaurent.Modules.Accounting.Application.Accounts.Dtos;
 using CloudRestaurent.Modules.Accounting.Application.Accounts.Queries;
 using MediatR;
@@ -16,6 +17,7 @@ public sealed class AccountingController(IMediator mediator) : ControllerBase
         [FromQuery] bool includeInactive = false, CancellationToken ct = default) =>
         Ok(await mediator.Send(new GetAccountsQuery(includeInactive), ct));
 
+    [Authorize(Roles = $"{AppRoles.SuperAdmin},{AppRoles.TenantAdmin},{AppRoles.BranchManager}")]
     [HttpGet("transactions")]
     public async Task<ActionResult<IReadOnlyList<AccountTransactionDto>>> GetTransactions(
         [FromQuery] Guid? accountId = null,
