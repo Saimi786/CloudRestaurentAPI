@@ -14,7 +14,11 @@ namespace CloudRestaurent.Modules.Sales.Application.KitchenOrderTickets;
 /// One slip of paper for one place in the kitchen. A business has up to two (KOT 1 and
 /// KOT 2 — typically the hot kitchen and the bar); each product says which it belongs on.
 /// </summary>
-public sealed record KotSlipDto(int Station, string Name, IReadOnlyList<KotLineDto> Lines);
+/// <param name="PrinterName">
+/// The printer configured for this station, as the till's operating system names it; null
+/// when none is set, in which case the till prints the slip on whatever it has.
+/// </param>
+public sealed record KotSlipDto(int Station, string Name, IReadOnlyList<KotLineDto> Lines, string? PrinterName = null);
 
 /// <param name="Quantity">Negative when the kitchen must take that many off an item it was already told to make.</param>
 public sealed record KotLineDto(decimal Quantity, string ProductName, IReadOnlyList<string> Modifiers, string? Notes);
@@ -91,8 +95,9 @@ public sealed class SendToKitchenHandler(IAppDbContext db, ICurrentUser currentU
         if (!request.Reprint) await db.SaveChangesAsync(ct);
 
         var slips = new List<KotSlipDto>();
-        if (slip1.Count > 0) slips.Add(new KotSlipDto(1, Name(settings?.Kot1PrinterName, "Kitchen"), slip1));
-        if (slip2.Count > 0) slips.Add(new KotSlipDto(2, Name(settings?.Kot2PrinterName, "KOT 2"), slip2));
+        // The slip is headed by what the station is, not by the model of its printer.
+        if (slip1.Count > 0) slips.Add(new KotSlipDto(1, "Kitchen", slip1, Printer(settings?.Kot1PrinterName)));
+        if (slip2.Count > 0) slips.Add(new KotSlipDto(2, "KOT 2", slip2, Printer(settings?.Kot2PrinterName)));
 
         string? tableCode = null;
         if (order.TableId is { } tableId)
@@ -109,6 +114,6 @@ public sealed class SendToKitchenHandler(IAppDbContext db, ICurrentUser currentU
             order.ServiceStaffName, order.Notes, DateTimeOffset.UtcNow, request.Reprint, slips);
     }
 
-    private static string Name(string? configured, string fallback) =>
-        string.IsNullOrWhiteSpace(configured) ? fallback : configured.Trim();
+    private static string? Printer(string? configured) =>
+        string.IsNullOrWhiteSpace(configured) ? null : configured.Trim();
 }
