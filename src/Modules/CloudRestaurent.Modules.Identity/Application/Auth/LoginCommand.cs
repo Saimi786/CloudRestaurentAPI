@@ -35,6 +35,9 @@ public sealed class LoginCommandHandler(IIdentityService identity, IJwtTokenServ
         var user = await identity.ValidateCredentialsAsync(request.Email, request.Password, ct)
             ?? throw new UnauthorizedException("Invalid email or password.");
 
+        if (!await identity.IsTenantActiveAsync(user.TenantId, ct))
+            throw new UnauthorizedException("This business account is suspended. Please contact support.");
+
         var token = jwt.Issue(user);
         return new LoginResult(
             token.Value, token.ExpiresAt,

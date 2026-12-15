@@ -141,6 +141,30 @@ public sealed class SyncOfflineSaleHandler(IAppDbContext db, ICurrentUser curren
             }
         }
 
+        // The cash went into a drawer when the sale was rung up, but it is only counted
+        // against whichever shift is open now. If that isn't the shift it was taken in,
+        // say so: otherwise one drawer count is over and another short with no trace why.
+        var cash = (request.Payments ?? []).Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount);
+        if (cash > 0 && currentUser.UserId is { } userId)
+        {
+            var shiftOpenedAt = await db.Set<CashRegisterShift>().AsNoTracking()
+                .Where(s => s.Status == ShiftStatus.Open && s.OpenedByUserId == userId && s.BranchId == request.BranchId)
+                .Select(s => (DateTime?)s.OpenedAt)
+                .FirstOrDefaultAsync(ct);
+            string? drawer = null;
+            if (shiftOpenedAt is null)
+                drawer = $"Cash {cash:0.00} was not counted in any shift: none was open when this sale reached the server. " +
+                         "The shift it was taken in will have shown that much over.";
+            else if (DateTime.SpecifyKind(shiftOpenedAt.Value, DateTimeKind.Utc) > request.SoldAt.UtcDateTime)
+                drawer = $"Cash {cash:0.00} was counted in the shift open now, but the sale was rung up before that shift " +
+                         "started. The earlier shift will have shown that much over and this one will show it short.";
+            if (drawer is not null)
+            {
+                needsReview = true;
+                message = message is null ? drawer : $"{message} {drawer}";
+            }
+        }
+
         if (tx is not null) await tx.CommitAsync(ct);
 
         order = await db.Set<Order>().AsNoTracking().FirstAsync(o => o.Id == dto.Id, ct);

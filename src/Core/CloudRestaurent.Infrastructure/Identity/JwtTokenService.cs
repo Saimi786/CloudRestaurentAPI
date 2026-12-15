@@ -11,7 +11,9 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options) : IJwtTokenSer
 {
     private readonly JwtOptions _options = options.Value;
 
-    public AccessToken Issue(AuthenticatedUser user)
+    public TimeSpan MaxSessionLength => TimeSpan.FromHours(_options.MaxSessionHours);
+
+    public AccessToken Issue(AuthenticatedUser user, DateTimeOffset? sessionStartedAt = null)
     {
         var expires = DateTimeOffset.UtcNow.AddMinutes(_options.AccessTokenMinutes);
 
@@ -21,7 +23,8 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options) : IJwtTokenSer
             new(JwtRegisteredClaimNames.Email, user.Email),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new(TenantClaims.TenantId, user.TenantId.ToString()),
-            new("name", user.FullName)
+            new("name", user.FullName),
+            new(TenantClaims.SessionStart, (sessionStartedAt ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString())
         };
 
         foreach (var role in user.Roles)

@@ -8,4 +8,7 @@ public sealed class JwtOptions
     public string Audience { get; set; } = "CloudRestaurent.Clients";
     public string SigningKey { get; set; } = string.Empty;
     public int AccessTokenMinutes { get; set; } = 60;
+
+    /// <summary>A working day plus slack: a till renews quietly for this long, then asks for the password.</summary>
+    public int MaxSessionHours { get; set; } = 16;
 }

@@ -19,6 +19,8 @@ namespace CloudRestaurent.Infrastructure.Identity;
 /// </summary>
 public sealed class SuperAdminRoleExpansion : IClaimsTransformation
 {
+    public const string ExpansionIssuer = "role-expansion";
+
     public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
     {
         if (principal.Identity?.IsAuthenticated != true)
@@ -42,7 +44,9 @@ public sealed class SuperAdminRoleExpansion : IClaimsTransformation
             // Guard against re-adding: the transformation can run more than once per
             // principal in some pipelines.
             if (roles.Contains(role)) continue;
-            identity.AddClaim(new Claim(identity.RoleClaimType, role));
+            // Stamped with its own issuer so token renewal can tell granted-for-this-request
+            // roles from the ones the token really carries.
+            identity.AddClaim(new Claim(identity.RoleClaimType, role, ClaimValueTypes.String, ExpansionIssuer));
         }
 
         return Task.FromResult(principal);
