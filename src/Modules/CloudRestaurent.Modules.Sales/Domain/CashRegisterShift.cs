@@ -61,14 +61,21 @@ public class CashRegisterShift : AuditableEntity<Guid>, ITenantScoped
         Status = ShiftStatus.Open;
     }
 
-    public void RecordMovement(ShiftMovementType type, decimal amount, Guid? sourceId, string? reference, string? notes)
+    /// <summary>
+    /// Returns the new movement so the caller can add it to the context explicitly. Its key
+    /// is set here, and EF takes a keyed entity it merely finds on a tracked shift for an
+    /// existing row — it then issues an UPDATE that matches nothing and the save fails.
+    /// </summary>
+    public CashRegisterShiftMovement RecordMovement(ShiftMovementType type, decimal amount, Guid? sourceId, string? reference, string? notes)
     {
         if (Status != ShiftStatus.Open)
             throw new InvalidOperationException("Cannot record movement on a closed shift.");
         if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount), "Amount must be non-negative.");
 
-        _movements.Add(new CashRegisterShiftMovement(
-            Guid.NewGuid(), Id, type, amount, sourceId, reference, notes));
+        var movement = new CashRegisterShiftMovement(
+            Guid.NewGuid(), Id, type, amount, sourceId, reference, notes);
+        _movements.Add(movement);
+        return movement;
     }
 
     public void Close(Guid closedByUserId, decimal declaredClosingAmount, string? notes)

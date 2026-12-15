@@ -15,7 +15,12 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(o => o.Status).HasConversion<int>();
         builder.Property(o => o.Currency).HasMaxLength(3).IsRequired();
         builder.Property(o => o.OrderNumber).HasMaxLength(50);
+        builder.Property(o => o.ClientReference).HasMaxLength(64);
+        builder.HasIndex(o => new { o.TenantId, o.ClientReference }).IsUnique()
+            .HasFilter("[ClientReference] IS NOT NULL");
         builder.Property(o => o.Notes).HasMaxLength(2000);
+        builder.Property(o => o.HoldNote).HasMaxLength(200);
+        builder.Property(o => o.ServiceStaffName).HasMaxLength(200);
         builder.Property(o => o.SubtotalAmount).HasPrecision(18, 4);
         builder.Property(o => o.TaxAmount).HasPrecision(18, 4);
         builder.Property(o => o.DiscountAmount).HasPrecision(18, 4);

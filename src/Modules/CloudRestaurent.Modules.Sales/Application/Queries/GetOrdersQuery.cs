@@ -62,7 +62,10 @@ public sealed class GetOrdersHandler(IAppDbContext db, ICurrentUser currentUser)
                 o.DiscountAmount,
                 o.GrandTotalAmount,
                 o.OpenedAt,
-                o.ClosedAt
+                o.ClosedAt,
+                o.HeldAt,
+                o.HoldNote,
+                o.ServiceStaffName
             }
         ).Take(limit).ToListAsync(ct);
 
@@ -97,7 +100,8 @@ public sealed class GetOrdersHandler(IAppDbContext db, ICurrentUser currentUser)
                 lineCountByOrder.GetValueOrDefault(h.Id),
                 h.SubtotalAmount, h.TaxAmount, h.DiscountAmount, h.GrandTotalAmount,
                 h.GrandTotalAmount - paid,
-                h.OpenedAt, h.ClosedAt);
+                h.OpenedAt, h.ClosedAt,
+                h.HeldAt, h.HoldNote, h.ServiceStaffName);
         }).ToList();
     }
 }

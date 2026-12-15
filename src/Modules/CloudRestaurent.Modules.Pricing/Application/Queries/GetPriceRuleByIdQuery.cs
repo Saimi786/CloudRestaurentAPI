@@ -27,7 +27,7 @@ public sealed class GetPriceRuleByIdHandler(IAppDbContext db)
                 r.BranchId, br != null ? br.Name : null,
                 r.Name, r.StartTime, r.EndTime, r.DaysOfWeek,
                 r.OverridePrice.Amount, r.OverridePrice.Currency,
-                r.Priority, r.IsActive)
+                r.Priority, r.IsActive, r.OrderType)
         ).FirstOrDefaultAsync(ct)
             ?? throw new NotFoundException("PriceRule", request.Id);
         return dto;

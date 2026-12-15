@@ -47,7 +47,11 @@ public sealed record CashRegisterShiftDto(
     decimal PaidOutTotal,
     decimal CashInTotal,
     decimal CashOutTotal,
-    IReadOnlyList<CashRegisterShiftMovementDto> Movements);
+    IReadOnlyList<CashRegisterShiftMovementDto> Movements,
+    /// <summary>The shift's cash sales split by dine-in / takeaway / delivery.</summary>
+    IReadOnlyList<ShiftOrderTypeRow>? SalesByOrderType = null);
+
+public sealed record ShiftOrderTypeRow(OrderType Type, string TypeName, int OrderCount, decimal Amount);
 
 public sealed record CashRegisterShiftSummaryDto(
     Guid Id,

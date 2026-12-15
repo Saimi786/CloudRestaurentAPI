@@ -113,8 +113,9 @@ public sealed class RefundOrderHandler(
                     s.Status == ShiftStatus.Open &&
                     s.OpenedByUserId == userId &&
                     s.BranchId == order.BranchId, ct);
-            shift?.RecordMovement(ShiftMovementType.Refund, request.Amount, refund.Id,
-                order.OrderNumber, request.Reason);
+            if (shift is not null)
+                db.Set<CashRegisterShiftMovement>().Add(shift.RecordMovement(
+                    ShiftMovementType.Refund, request.Amount, refund.Id, order.OrderNumber, request.Reason));
         }
 
         await db.SaveChangesAsync(ct);

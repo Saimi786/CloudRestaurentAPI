@@ -63,6 +63,12 @@ public class BusinessSettings : AuditableEntity<Guid>, ITenantScoped
     // ---- POS behavior toggles ----
     public bool PosShowStockLevel { get; private set; } = true;
 
+    /// <summary>
+    /// Lets guests send an order from the public menu. Off until the owner turns it on:
+    /// it opens a door to people who aren't signed in, so it is never on by default.
+    /// </summary>
+    public bool OnlineOrderingEnabled { get; private set; }
+
     // ---- Printers ----
     // Store OS / network printer names (or any other identifier the cashier's print
     // bridge understands). Three slots — two kitchen printers and the front receipt
@@ -137,6 +143,8 @@ public class BusinessSettings : AuditableEntity<Guid>, ITenantScoped
     }
 
     public void UpdatePos(bool showStockLevel) => PosShowStockLevel = showStockLevel;
+
+    public void SetOnlineOrdering(bool enabled) => OnlineOrderingEnabled = enabled;
 
     public void UpdatePrinters(string? kot1, string? kot2, string? receipt)
     {

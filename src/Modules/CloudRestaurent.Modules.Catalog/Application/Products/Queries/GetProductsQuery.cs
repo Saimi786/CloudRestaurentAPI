@@ -14,7 +14,9 @@ public sealed record GetProductsQuery(
     string? Search = null,
     bool IncludeInactive = false,
     /// <summary>When set, prices come back resolved for this branch.</summary>
-    Guid? BranchId = null) : IRequest<IReadOnlyList<ProductDto>>;
+    Guid? BranchId = null,
+    /// <summary>Dine-in 0, takeaway 1, delivery 2 — so tiles show that order type's price.</summary>
+    int? OrderType = null) : IRequest<IReadOnlyList<ProductDto>>;
 
 public sealed class GetProductsHandler(IAppDbContext db, IPriceResolver priceResolver)
     : IRequestHandler<GetProductsQuery, IReadOnlyList<ProductDto>>
@@ -90,7 +92,7 @@ public sealed class GetProductsHandler(IAppDbContext db, IPriceResolver priceRes
         if (request.BranchId is { } branchId)
         {
             var resolved = await priceResolver.ResolveManyAsync(
-                products.Select(p => p.Id).ToList(), branchId, DateTime.Now, ct);
+                products.Select(p => p.Id).ToList(), branchId, DateTime.Now, ct, request.OrderType);
 
             products = products.Select(p => resolved.TryGetValue(p.Id, out var r)
                 ? p with { EffectivePriceAmount = r.Amount, AppliedRuleName = r.AppliedRuleName }

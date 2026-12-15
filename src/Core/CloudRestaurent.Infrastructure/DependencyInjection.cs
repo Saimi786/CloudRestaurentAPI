@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<IIdentityService, IdentityService>();
         services.AddScoped<IRoleAdminService, RoleAdminService>();
         services.AddScoped<IPlatformTenantService, PlatformTenantService>();
+        services.Configure<SeedOptions>(configuration.GetSection(SeedOptions.SectionName));
         services.AddScoped<IDbInitializer, DbInitializer>();
 
         return services;

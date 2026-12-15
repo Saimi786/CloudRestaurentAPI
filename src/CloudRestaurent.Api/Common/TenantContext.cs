@@ -8,11 +8,22 @@ namespace CloudRestaurent.Api.Common;
 
 public sealed class TenantContext(IHttpContextAccessor httpContextAccessor) : ITenantContext
 {
+    /// <summary>
+    /// HttpContext.Items key under which a public (signed-out) endpoint pins the tenant it
+    /// resolved from its own route — the QR menu works out the tenant from the branch in
+    /// the link. Only server code can write Items, so a caller cannot choose a tenant.
+    /// </summary>
+    public const string PublicTenantKey = "CloudRestaurent.PublicTenantId";
+
     public Guid? TenantId
     {
         get
         {
-            var raw = httpContextAccessor.HttpContext?.User.FindFirstValue(TenantClaims.TenantId);
+            var ctx = httpContextAccessor.HttpContext;
+            // The pin wins over the token: a member of staff who opens another business's
+            // menu while signed in must see that business's menu, not their own data.
+            if (ctx?.Items[PublicTenantKey] is Guid pinned) return pinned;
+            var raw = ctx?.User.FindFirstValue(TenantClaims.TenantId);
             return Guid.TryParse(raw, out var id) ? id : null;
         }
     }

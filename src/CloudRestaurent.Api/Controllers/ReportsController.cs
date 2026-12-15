@@ -1,3 +1,4 @@
+using CloudRestaurent.Infrastructure.Identity;
 using CloudRestaurent.Modules.Accounting.Application.Reports;
 using CloudRestaurent.Modules.Inventory.Application.Queries;
 using CloudRestaurent.Modules.Sales.Application.Reports;
@@ -28,6 +29,34 @@ public sealed class ReportsController(IMediator mediator) : ControllerBase
         [FromQuery] int take = 20,
         CancellationToken ct = default) =>
         Ok(await mediator.Send(new GetTopProductsQuery(from, to, branchId, take), ct));
+
+    /// <summary>Closed sales grouped by the member of staff who served them.</summary>
+    [HttpGet("service-staff")]
+    public async Task<ActionResult<IReadOnlyList<ServiceStaffRow>>> ServiceStaff(
+        [FromQuery] DateTimeOffset from,
+        [FromQuery] DateTimeOffset to,
+        [FromQuery] Guid? branchId,
+        CancellationToken ct) =>
+        Ok(await mediator.Send(new GetServiceStaffReportQuery(from, to, branchId), ct));
+
+    /// <summary>Closed dine-in sales grouped by table.</summary>
+    [HttpGet("sales-by-table")]
+    [RequiresVertical(CloudRestaurent.Domain.Tenants.BusinessType.Restaurant)]
+    public async Task<ActionResult<IReadOnlyList<SalesByTableRow>>> SalesByTable(
+        [FromQuery] DateTimeOffset from,
+        [FromQuery] DateTimeOffset to,
+        [FromQuery] Guid? branchId,
+        CancellationToken ct) =>
+        Ok(await mediator.Send(new GetSalesByTableQuery(from, to, branchId), ct));
+
+    /// <summary>Every item sold, placed by popularity and margin: star, plowhorse, puzzle, dog.</summary>
+    [HttpGet("menu-engineering")]
+    public async Task<ActionResult<MenuEngineeringDto>> MenuEngineering(
+        [FromQuery] DateTimeOffset from,
+        [FromQuery] DateTimeOffset to,
+        [FromQuery] Guid? branchId,
+        CancellationToken ct) =>
+        Ok(await mediator.Send(new GetMenuEngineeringQuery(from, to, branchId), ct));
 
     [HttpGet("stock-valuation")]
     public async Task<ActionResult<StockValuationDto>> StockValuation(

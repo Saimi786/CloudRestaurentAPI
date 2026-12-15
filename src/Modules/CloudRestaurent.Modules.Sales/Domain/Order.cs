@@ -73,6 +73,46 @@ public class Order : AuditableEntity<Guid>, ITenantScoped
         CustomerId = customerId;
     }
 
+    /// <summary>
+    /// When the cashier deliberately set this ticket aside to serve someone else. Null on
+    /// a ticket that is simply open — a dine-in table mid-meal is open, not held, and the
+    /// till needs to tell the two apart.
+    /// </summary>
+    public DateTimeOffset? HeldAt { get; private set; }
+
+    /// <summary>Why it was held ("gone to get wallet") — what lets the cashier find it again.</summary>
+    public string? HoldNote { get; private set; }
+
+    public void Hold(string? note)
+    {
+        EnsureOpen();
+        HeldAt = DateTimeOffset.UtcNow;
+        HoldNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+    }
+
+    /// <summary>Back on the till. The note has done its job, so it goes with the hold.</summary>
+    public void Resume()
+    {
+        EnsureOpen();
+        HeldAt = null;
+        HoldNote = null;
+    }
+
+    /// <summary>
+    /// Who served this order — the waiter on a table, the sales rep on a shop floor. Not
+    /// necessarily the user who rang it up. The name is snapshotted so reports and old
+    /// receipts still read correctly after the account is renamed or deactivated.
+    /// </summary>
+    public Guid? ServiceStaffId { get; private set; }
+    public string? ServiceStaffName { get; private set; }
+
+    public void SetServiceStaff(Guid? userId, string? name)
+    {
+        EnsureOpen();
+        ServiceStaffId = userId;
+        ServiceStaffName = userId is null ? null : name;
+    }
+
     public void SetDiscount(decimal discountAmount)
     {
         if (discountAmount < 0) throw new ArgumentOutOfRangeException(nameof(discountAmount));
@@ -203,6 +243,14 @@ public class Order : AuditableEntity<Guid>, ITenantScoped
         Status = OrderStatus.Closed;
         ClosedAt = DateTimeOffset.UtcNow;
     }
+
+    /// <summary>
+    /// The id a till gave this sale while it had no connection. It is what makes sending
+    /// the same offline sale twice harmless: the second attempt finds the first.
+    /// </summary>
+    public string? ClientReference { get; private set; }
+
+    public void SetClientReference(string clientReference) => ClientReference = clientReference;
 
     public void Void()
     {

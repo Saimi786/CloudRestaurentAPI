@@ -25,6 +25,14 @@ public class PriceRule : AuditableEntity<Guid>, ITenantScoped
     /// <summary>Empty/None = applies every day.</summary>
     public DaysOfWeekFlags DaysOfWeek { get; private set; }
 
+    /// <summary>
+    /// Restricts the rule to one order type — dine-in 0, takeaway 1, delivery 2 — so a
+    /// dish can cost more delivered than eaten in. Null applies to every order type.
+    /// Held as the number rather than the Sales enum because pricing must not depend on
+    /// the sales module.
+    /// </summary>
+    public int? OrderType { get; private set; }
+
     public Money OverridePrice { get; private set; }
     public int Priority { get; private set; }
     public bool IsActive { get; private set; }
@@ -34,11 +42,12 @@ public class PriceRule : AuditableEntity<Guid>, ITenantScoped
     public PriceRule(
         Guid id, Guid tenantId, Guid productId, Guid? branchId, string name,
         TimeOnly? startTime, TimeOnly? endTime,
-        DaysOfWeekFlags daysOfWeek, Money overridePrice, int priority)
+        DaysOfWeekFlags daysOfWeek, Money overridePrice, int priority, int? orderType = null)
     {
         ValidateTimes(startTime, endTime);
 
         Id = id;
+        OrderType = orderType;
         TenantId = tenantId;
         ProductId = productId;
         BranchId = branchId;
@@ -54,9 +63,10 @@ public class PriceRule : AuditableEntity<Guid>, ITenantScoped
     public void Update(
         Guid? branchId, string name,
         TimeOnly? startTime, TimeOnly? endTime,
-        DaysOfWeekFlags daysOfWeek, Money overridePrice, int priority)
+        DaysOfWeekFlags daysOfWeek, Money overridePrice, int priority, int? orderType = null)
     {
         ValidateTimes(startTime, endTime);
+        OrderType = orderType;
         BranchId = branchId;
         Name = name;
         StartTime = startTime;
@@ -70,10 +80,12 @@ public class PriceRule : AuditableEntity<Guid>, ITenantScoped
     public void Activate() => IsActive = true;
 
     /// <summary>Does this rule apply at <paramref name="atLocal"/> for <paramref name="branchId"/>?</summary>
-    public bool MatchesContext(Guid? branchId, DateTime atLocal)
+    public bool MatchesContext(Guid? branchId, DateTime atLocal, int? orderType = null)
     {
         if (!IsActive) return false;
         if (BranchId is not null && BranchId != branchId) return false;
+        // A rule tied to an order type never applies when the type is unknown or different.
+        if (OrderType is not null && OrderType != orderType) return false;
 
         if (DaysOfWeek != DaysOfWeekFlags.None)
         {

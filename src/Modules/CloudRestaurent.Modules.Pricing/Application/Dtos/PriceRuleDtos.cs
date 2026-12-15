@@ -16,7 +16,9 @@ public sealed record PriceRuleDto(
     decimal OverridePriceAmount,
     string OverridePriceCurrency,
     int Priority,
-    bool IsActive);
+    bool IsActive,
+    /// <summary>Dine-in 0, takeaway 1, delivery 2; null = every order type.</summary>
+    int? OrderType = null);
 
 public sealed record ResolvedPriceDto(
     decimal Amount,

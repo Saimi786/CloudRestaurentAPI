@@ -15,7 +15,13 @@ namespace CloudRestaurent.Api.Controllers;
 [Route("api/v1/orders")]
 public sealed class OrdersController(IMediator mediator) : ControllerBase
 {
+    // Everyone who works the floor, the kitchen or the back office may look at orders.
+    // A rider may not: they get their own deliveries from /deliveries/mine and nothing else.
+    private const string OrderReaders =
+        $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter},{AppRoles.KitchenStaff},{AppRoles.InventoryManager}";
+
     [HttpGet]
+    [Authorize(Roles = OrderReaders)]
     public async Task<ActionResult<IReadOnlyList<OrderSummaryDto>>> List(
         [FromQuery] Guid? branchId = null,
         [FromQuery] OrderStatus? status = null,
@@ -25,6 +31,7 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
         Ok(await mediator.Send(new GetOrdersQuery(branchId, status, customerId, limit), ct));
 
     [HttpGet("{id:guid}")]
+    [Authorize(Roles = OrderReaders)]
     public async Task<ActionResult<OrderDto>> Get(Guid id, CancellationToken ct) =>
         Ok(await mediator.Send(new GetOrderByIdQuery(id), ct));
 
@@ -36,6 +43,16 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
         var dto = await mediator.Send(command, ct);
         return CreatedAtAction(nameof(Get), new { id = dto.Id }, dto);
     }
+
+    /// <summary>
+    /// Send up a sale the till rang while it had no connection. Safe to repeat: the same
+    /// clientSaleId always comes back as the same order.
+    /// </summary>
+    [HttpPost("offline-sync")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<Modules.Sales.Application.Offline.OfflineSaleResultDto>> SyncOffline(
+        [FromBody] Modules.Sales.Application.Offline.SyncOfflineSaleCommand command, CancellationToken ct) =>
+        Ok(await mediator.Send(command, ct));
 
     public sealed record AddLineBody(Guid ProductId, decimal Quantity, string? Notes, IReadOnlyList<Guid>? ModifierIds);
 
@@ -114,6 +131,47 @@ public sealed class OrdersController(IMediator mediator) : ControllerBase
     public async Task<ActionResult<Modules.Sales.Application.Rewards.RewardRedemptionPreviewDto>> RedeemPreview(
         Guid id, CancellationToken ct) =>
         Ok(await mediator.Send(new Modules.Sales.Application.Rewards.GetRewardRedemptionPreviewQuery(id), ct));
+
+    public sealed record HoldBody(string? Note);
+
+    /// <summary>Set an open ticket aside at the till, with an optional note to find it by.</summary>
+    [HttpPost("{id:guid}/hold")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> Hold(
+        Guid id, [FromBody] HoldBody? body, CancellationToken ct) =>
+        Ok(await mediator.Send(new HoldOrderCommand(id, body?.Note), ct));
+
+    /// <summary>Bring a held ticket back onto the till.</summary>
+    [HttpPost("{id:guid}/resume")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> Resume(Guid id, CancellationToken ct) =>
+        Ok(await mediator.Send(new ResumeOrderCommand(id), ct));
+
+    /// <summary>Staff who can be recorded as having served an order at this branch.</summary>
+    [HttpGet("service-staff")]
+    public async Task<ActionResult<IReadOnlyList<ServiceStaffDto>>> ServiceStaff(
+        [FromQuery] Guid branchId, CancellationToken ct) =>
+        Ok(await mediator.Send(new GetServiceStaffQuery(
+            branchId, [AppRoles.Waiter, AppRoles.Cashier, AppRoles.BranchManager]), ct));
+
+    public sealed record SetServiceStaffBody(Guid? UserId);
+
+    /// <summary>Record who served an open order, or clear it with a null user.</summary>
+    [HttpPut("{id:guid}/service-staff")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> SetServiceStaff(
+        Guid id, [FromBody] SetServiceStaffBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new SetOrderServiceStaffCommand(id, body.UserId), ct));
+
+    public sealed record SetDeliveryBody(string Address, string? ContactName, string? ContactPhone, string? Notes);
+
+    /// <summary>Record or correct where a delivery order is going.</summary>
+    [HttpPut("{id:guid}/delivery")]
+    [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier},{AppRoles.Waiter}")]
+    public async Task<ActionResult<OrderDto>> SetDelivery(
+        Guid id, [FromBody] SetDeliveryBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new Modules.Sales.Application.Deliveries.SetOrderDeliveryCommand(
+            id, body.Address, body.ContactName, body.ContactPhone, body.Notes), ct));
 
     [HttpPost("{id:guid}/close")]
     [Authorize(Roles = $"{AppRoles.TenantAdmin},{AppRoles.BranchManager},{AppRoles.Cashier}")]

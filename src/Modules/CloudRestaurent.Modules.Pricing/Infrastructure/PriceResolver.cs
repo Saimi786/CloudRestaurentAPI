@@ -9,7 +9,7 @@ namespace CloudRestaurent.Modules.Pricing.Infrastructure;
 public sealed class PriceResolver(IAppDbContext db) : IPriceResolver
 {
     public async Task<ResolvedPrice> ResolveAsync(
-        Guid productId, Guid? branchId, DateTime atLocal, CancellationToken ct)
+        Guid productId, Guid? branchId, DateTime atLocal, CancellationToken ct, int? orderType = null)
     {
         var product = await db.Set<Product>().AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == productId, ct)
@@ -23,8 +23,9 @@ public sealed class PriceResolver(IAppDbContext db) : IPriceResolver
 
         // Filter in-memory by time/day window (TimeOnly comparisons EF can struggle with mixed shapes)
         var matching = candidates
-            .Where(r => r.MatchesContext(branchId, atLocal))
+            .Where(r => r.MatchesContext(branchId, atLocal, orderType))
             .OrderByDescending(r => r.BranchId.HasValue) // branch-specific beats branch-null
+            .ThenByDescending(r => r.OrderType.HasValue)  // order-type-specific beats any-type
             .ThenByDescending(r => r.Priority)
             .ThenByDescending(r => r.StartTime.HasValue)  // time-windowed beats all-day
             .FirstOrDefault();
@@ -40,7 +41,8 @@ public sealed class PriceResolver(IAppDbContext db) : IPriceResolver
     }
 
     public async Task<IReadOnlyDictionary<Guid, ResolvedPrice>> ResolveManyAsync(
-        IReadOnlyCollection<Guid> productIds, Guid? branchId, DateTime atLocal, CancellationToken ct)
+        IReadOnlyCollection<Guid> productIds, Guid? branchId, DateTime atLocal, CancellationToken ct,
+        int? orderType = null)
     {
         var result = new Dictionary<Guid, ResolvedPrice>();
         if (productIds.Count == 0) return result;
@@ -55,8 +57,9 @@ public sealed class PriceResolver(IAppDbContext db) : IPriceResolver
         foreach (var group in candidates.GroupBy(r => r.ProductId))
         {
             var winner = group
-                .Where(r => r.MatchesContext(branchId, atLocal))
+                .Where(r => r.MatchesContext(branchId, atLocal, orderType))
                 .OrderByDescending(r => r.BranchId.HasValue)  // branch-specific beats branch-null
+                .ThenByDescending(r => r.OrderType.HasValue)   // order-type-specific beats any-type
                 .ThenByDescending(r => r.Priority)
                 .ThenByDescending(r => r.StartTime.HasValue)  // time-windowed beats all-day
                 .FirstOrDefault();

@@ -26,9 +26,11 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
         [FromQuery] bool includeInactive = false,
         // The POS passes its branch so tiles show the price that will actually ring up.
         [FromQuery] Guid? branchId = null,
+        // ...and its order type, since a rule can price delivery differently from dine-in.
+        [FromQuery] int? orderType = null,
         CancellationToken ct = default) =>
         Ok(await mediator.Send(
-            new GetProductsQuery(categoryId, brandId, search, includeInactive, branchId), ct));
+            new GetProductsQuery(categoryId, brandId, search, includeInactive, branchId, orderType), ct));
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<ProductDto>> Get(Guid id, CancellationToken ct) =>
@@ -75,6 +77,11 @@ public sealed class ProductsController(IMediator mediator) : ControllerBase
         await mediator.Send(new DeactivateProductCommand(id), ct);
         return NoContent();
     }
+
+    /// <summary>Every product's modifier groups at once, for tills that work offline.</summary>
+    [HttpGet("modifier-group-map")]
+    public async Task<ActionResult<IReadOnlyList<ProductModifierGroupLinkDto>>> GetModifierGroupMap(CancellationToken ct) =>
+        Ok(await mediator.Send(new GetProductModifierGroupMapQuery(), ct));
 
     [HttpGet("{id:guid}/modifier-groups")]
     public async Task<ActionResult<IReadOnlyList<ModifierGroupSummaryDto>>> GetModifierGroups(

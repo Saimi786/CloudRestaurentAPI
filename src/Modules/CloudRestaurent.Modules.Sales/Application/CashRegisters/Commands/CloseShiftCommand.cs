@@ -70,7 +70,8 @@ public sealed class AddShiftMovementHandler(IAppDbContext db) : IRequestHandler<
             .FirstOrDefaultAsync(s => s.Id == request.ShiftId, ct)
             ?? throw new NotFoundException("CashRegisterShift", request.ShiftId);
 
-        shift.RecordMovement(request.Type, request.Amount, sourceId: null, request.Reference, request.Notes);
+        db.Set<CashRegisterShiftMovement>().Add(
+            shift.RecordMovement(request.Type, request.Amount, sourceId: null, request.Reference, request.Notes));
         await db.SaveChangesAsync(ct);
     }
 }

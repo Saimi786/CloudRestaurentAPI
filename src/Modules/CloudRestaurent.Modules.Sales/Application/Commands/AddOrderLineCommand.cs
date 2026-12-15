@@ -68,8 +68,9 @@ public sealed class AddOrderLineHandler(
         // "allow selling below zero" off. Everything else stays sellable at any level.
         await stockCheck.EnsureCanSellAsync(order, product.Id, request.Quantity, ct);
 
-        // Resolve price via the rule engine (branch + time aware)
-        var resolved = await priceResolver.ResolveAsync(product.Id, order.BranchId, DateTime.Now, ct);
+        // Resolve price via the rule engine (branch, time and order-type aware)
+        var resolved = await priceResolver.ResolveAsync(
+            product.Id, order.BranchId, DateTime.Now, ct, (int)order.Type);
 
         if (resolved.Currency != order.Currency)
             throw new BusinessRuleException(

@@ -65,6 +65,15 @@ internal static class OrderDtoBuilder
             .Select(p => new OrderPromotionDto(p.Id, p.SourceGroupId, p.Name, p.Description, p.Amount))
             .ToListAsync(ct);
 
+        OrderDeliveryDto? delivery = null;
+        if (order.Type == OrderType.Delivery)
+            delivery = await db.Set<Delivery>().AsNoTracking()
+                .Where(d => d.OrderId == order.Id)
+                .Select(d => new OrderDeliveryDto(
+                    d.Id, d.Address, d.ContactName, d.ContactPhone, d.Notes,
+                    d.Status, d.Status.ToString(), d.RiderName))
+                .FirstOrDefaultAsync(ct);
+
         return new OrderDto(
             order.Id, order.OrderNumber,
             order.BranchId, branch.Name,
@@ -78,6 +87,9 @@ internal static class OrderDtoBuilder
             paidTotal, order.GrandTotalAmount - paidTotal,
             order.IsCreditSale,
             order.RewardPointsEarned, order.RewardPointsRedeemed, order.RewardPointsRedeemedAmount,
-            lineDtos, payments, promotions);
+            lineDtos, payments, promotions,
+            order.HeldAt, order.HoldNote,
+            order.ServiceStaffId, order.ServiceStaffName,
+            delivery);
     }
 }

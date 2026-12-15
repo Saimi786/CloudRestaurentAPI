@@ -84,6 +84,26 @@ public sealed class GetShiftByIdHandler(
 
         decimal Total(ShiftMovementType t) => s.Movements.Where(m => m.Type == t).Sum(m => m.Amount);
 
+        // A sale movement points at the payment that produced it, and the payment at its
+        // order — which is how the drawer's cash is split by order type.
+        var paymentIds = s.Movements
+            .Where(m => m.Type == ShiftMovementType.Sale && m.SourceId.HasValue)
+            .Select(m => m.SourceId!.Value).Distinct().ToList();
+        var byType = paymentIds.Count == 0
+            ? []
+            : (await (
+                    from p in db.Set<Payment>().AsNoTracking()
+                    join o in db.Set<Order>().AsNoTracking() on p.OrderId equals o.Id
+                    where paymentIds.Contains(p.Id)
+                    select new { o.Id, o.Type, Amount = p.Amount.Amount })
+                .ToListAsync(ct))
+                .GroupBy(x => x.Type)
+                .OrderBy(g => g.Key)
+                .Select(g => new ShiftOrderTypeRow(
+                    g.Key, g.Key.ToString(),
+                    g.Select(x => x.Id).Distinct().Count(), g.Sum(x => x.Amount)))
+                .ToList();
+
         return new CashRegisterShiftDto(
             s.Id, s.CashRegisterId, register.Code, register.Name,
             s.BranchId, branch?.Name ?? "—",
@@ -99,6 +119,6 @@ public sealed class GetShiftByIdHandler(
             Total(ShiftMovementType.PaidOut),
             Total(ShiftMovementType.CashIn),
             Total(ShiftMovementType.CashOut),
-            movements);
+            movements, byType);
     }
 }

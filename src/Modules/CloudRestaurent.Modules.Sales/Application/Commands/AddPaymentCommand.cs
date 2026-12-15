@@ -55,9 +55,10 @@ public sealed class AddPaymentHandler(IAppDbContext db, ICurrentUser user)
                     s.Status == ShiftStatus.Open &&
                     s.OpenedByUserId == userId &&
                     s.BranchId == order.BranchId, ct);
-            shift?.RecordMovement(
-                ShiftMovementType.Sale, request.Amount, paymentId,
-                order.OrderNumber, $"Order {order.OrderNumber ?? order.Id.ToString()}");
+            if (shift is not null)
+                db.Set<CashRegisterShiftMovement>().Add(shift.RecordMovement(
+                    ShiftMovementType.Sale, request.Amount, paymentId,
+                    order.OrderNumber, $"Order {order.OrderNumber ?? order.Id.ToString()}"));
         }
 
         await db.SaveChangesAsync(ct);

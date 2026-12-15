@@ -20,7 +20,8 @@ public sealed record UpdatePriceRuleCommand(
     DaysOfWeekFlags DaysOfWeek,
     decimal OverridePriceAmount,
     string OverridePriceCurrency,
-    int Priority) : IRequest<PriceRuleDto>;
+    int Priority,
+    int? OrderType = null) : IRequest<PriceRuleDto>;
 
 public sealed class UpdatePriceRuleValidator : AbstractValidator<UpdatePriceRuleCommand>
 {
@@ -31,6 +32,7 @@ public sealed class UpdatePriceRuleValidator : AbstractValidator<UpdatePriceRule
         RuleFor(x => x.OverridePriceAmount).GreaterThanOrEqualTo(0);
         RuleFor(x => x.OverridePriceCurrency).NotEmpty().Length(3).Matches("^[A-Z]{3}$");
         RuleFor(x => x.Priority).GreaterThanOrEqualTo(0);
+        RuleFor(x => x.OrderType).InclusiveBetween(0, 2).When(x => x.OrderType.HasValue);
         RuleFor(x => x).Must(c => c.StartTime.HasValue == c.EndTime.HasValue);
     }
 }
@@ -50,7 +52,7 @@ public sealed class UpdatePriceRuleHandler(IAppDbContext db, IMediator mediator)
         rule.Update(request.BranchId, request.Name.Trim(),
             request.StartTime, request.EndTime, request.DaysOfWeek,
             new Money(request.OverridePriceAmount, request.OverridePriceCurrency.ToUpperInvariant()),
-            request.Priority);
+            request.Priority, request.OrderType);
 
         await db.SaveChangesAsync(ct);
         return await mediator.Send(new GetPriceRuleByIdQuery(rule.Id), ct);

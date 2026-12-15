@@ -11,7 +11,9 @@ public interface IPriceResolver
         Guid productId,
         Guid? branchId,
         DateTime atLocal,
-        CancellationToken ct);
+        CancellationToken ct,
+        // Dine-in 0, takeaway 1, delivery 2. Null = not known; type-specific rules are skipped.
+        int? orderType = null);
 
     /// <summary>
     /// Same rules, resolved for many products at once. The POS needs the effective price
@@ -25,7 +27,8 @@ public interface IPriceResolver
         IReadOnlyCollection<Guid> productIds,
         Guid? branchId,
         DateTime atLocal,
-        CancellationToken ct);
+        CancellationToken ct,
+        int? orderType = null);
 }
 
 public sealed record ResolvedPrice(

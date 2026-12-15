@@ -71,7 +71,21 @@ public sealed record OrderDto(
     decimal RewardPointsRedeemedAmount,
     IReadOnlyList<OrderLineDto> Lines,
     IReadOnlyList<PaymentDto> Payments,
-    IReadOnlyList<OrderPromotionDto> Promotions);
+    IReadOnlyList<OrderPromotionDto> Promotions,
+    /// <summary>Set while the ticket is deliberately held at the till; null otherwise.</summary>
+    DateTimeOffset? HeldAt = null,
+    string? HoldNote = null,
+    Guid? ServiceStaffId = null,
+    string? ServiceStaffName = null,
+    /// <summary>Where a delivery order is going. Null until an address is recorded.</summary>
+    OrderDeliveryDto? Delivery = null);
+
+public sealed record OrderDeliveryDto(
+    Guid Id, string Address, string? ContactName, string? ContactPhone, string? Notes,
+    DeliveryStatus Status, string StatusName, string? RiderName);
+
+/// <summary>Someone who can be put down as having served an order.</summary>
+public sealed record ServiceStaffDto(Guid Id, string FullName, IReadOnlyList<string> Roles);
 
 public sealed record OrderSummaryDto(
     Guid Id,
@@ -92,6 +106,9 @@ public sealed record OrderSummaryDto(
     decimal GrandTotalAmount,
     decimal Balance,
     DateTimeOffset OpenedAt,
-    DateTimeOffset? ClosedAt);
+    DateTimeOffset? ClosedAt,
+    DateTimeOffset? HeldAt = null,
+    string? HoldNote = null,
+    string? ServiceStaffName = null);
 
 public sealed record AddOrderLineModifierInput(Guid ModifierId);

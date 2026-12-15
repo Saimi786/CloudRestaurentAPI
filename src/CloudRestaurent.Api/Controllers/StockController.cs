@@ -31,6 +31,12 @@ public sealed class StockController(IMediator mediator) : ControllerBase
         CancellationToken ct = default) =>
         Ok(await mediator.Send(new GetStockBalancesQuery(branchId, productId, search), ct));
 
+    /// <summary>Stock-tracked products at or below their reorder point — what needs ordering.</summary>
+    [HttpGet("low-stock")]
+    public async Task<ActionResult<IReadOnlyList<LowStockRowDto>>> LowStock(
+        [FromQuery] Guid? branchId = null, CancellationToken ct = default) =>
+        Ok(await mediator.Send(new GetLowStockQuery(branchId), ct));
+
     [HttpGet("movements")]
     public async Task<ActionResult<IReadOnlyList<StockMovementDto>>> Movements(
         [FromQuery] Guid? branchId = null,

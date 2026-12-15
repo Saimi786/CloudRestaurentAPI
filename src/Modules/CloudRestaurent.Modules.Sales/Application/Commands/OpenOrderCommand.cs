@@ -36,7 +36,8 @@ public sealed class OpenOrderHandler(
     ICurrentUser currentUser,
     IKitchenNotifier kitchen,
     IReferenceCounterService referenceCounters,
-    IVerticalContext vertical)
+    IVerticalContext vertical,
+    IIdentityService identity)
     : IRequestHandler<OpenOrderCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(OpenOrderCommand request, CancellationToken ct)
@@ -91,6 +92,14 @@ public sealed class OpenOrderHandler(
         var orderNumber = await referenceCounters.NextAsync(
             tenantId, branch.Id, "Sale", $"SAL-{branchTag}", ct);
         order.SetOrderNumber(orderNumber);
+
+        // A waiter opening a ticket is the one serving it. Anyone else ringing up a sale
+        // (a cashier taking orders for the floor) picks the server explicitly.
+        if (currentUser.IsInRole("Waiter") && currentUser.UserId is { } waiterId)
+        {
+            var waiter = await identity.GetUserAsync(waiterId, tenantId, ct);
+            if (waiter is not null) order.SetServiceStaff(waiter.Id, waiter.FullName);
+        }
 
         db.Set<Order>().Add(order);
 

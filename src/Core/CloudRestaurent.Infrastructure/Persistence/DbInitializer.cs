@@ -9,6 +9,7 @@ using CloudRestaurent.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace CloudRestaurent.Infrastructure.Persistence;
 
@@ -17,8 +18,12 @@ public sealed class DbInitializer(
     UserManager<AppUser> userManager,
     RoleManager<AppRole> roleManager,
     IIdentityService identity,
+    IOptions<SeedOptions> seedOptions,
     ILogger<DbInitializer> logger) : IDbInitializer
 {
+    private readonly SeedOptions _seed = seedOptions.Value;
+    private bool SeedDemoData => _seed.DemoData ?? _seed.IsDevelopment;
+
     private static readonly Guid DemoTenantId = new("11111111-1111-1111-1111-111111111111");
     private static readonly Guid DemoCompanyId = new("22222222-2222-2222-2222-222222222222");
     private static readonly Guid DemoBranchId = new("33333333-3333-3333-3333-333333333333");
@@ -33,11 +38,22 @@ public sealed class DbInitializer(
 
         await EnsureRolesAsync();
         await EnsureRolePermissionsAsync(ct);
-        await EnsureDemoTenantAsync(ct);
-        await EnsureSuperAdminUserAsync();
-        await EnsureAdminUserAsync();
-        await EnsureCatalogSeedAsync(ct);
-        await EnsureRestaurantSeedAsync(ct);
+        if (SeedDemoData)
+        {
+            await EnsureDemoTenantAsync(ct);
+            await EnsureSuperAdminUserAsync();
+            await EnsureAdminUserAsync();
+            await EnsureCatalogSeedAsync(ct);
+            await EnsureRestaurantSeedAsync(ct);
+        }
+        else
+        {
+            // A live deployment gets the platform operator's account and nothing else;
+            // real businesses are created from the SuperAdmin screens.
+            await EnsurePlatformTenantAsync(ct);
+            await EnsureSuperAdminUserAsync();
+            await RefuseWellKnownDemoLoginAsync();
+        }
         await EnsureTenantDefaultsAsync(ct);
         await EnsureLocationSupportUsersAsync(ct);
 
@@ -221,6 +237,36 @@ public sealed class DbInitializer(
     }
 
     /// <summary>
+    /// The SuperAdmin account has to belong to some tenant (the user table requires one).
+    /// Without demo data that home is an empty "Platform" tenant: no company, no branch,
+    /// nothing to sell.
+    /// </summary>
+    private async Task EnsurePlatformTenantAsync(CancellationToken ct)
+    {
+        if (await db.Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == DemoTenantId, ct))
+            return;
+
+        db.Tenants.Add(new Tenant(DemoTenantId, "Platform", "platform",
+            BusinessType.Restaurant, SubscriptionPlan.Premium));
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Seeded Platform tenant {TenantId}", DemoTenantId);
+    }
+
+    /// <summary>
+    /// A database that was seeded with demo data and then pointed at by a live deployment
+    /// still holds the demo admin with a password printed in the docs. Starting anyway
+    /// would be shipping an open door, so stop and say what to do.
+    /// </summary>
+    private async Task RefuseWellKnownDemoLoginAsync()
+    {
+        var admin = await userManager.FindByEmailAsync(AdminEmail);
+        if (admin is not null && admin.IsActive && await userManager.CheckPasswordAsync(admin, AdminPassword))
+            throw new InvalidOperationException(
+                $"This database contains the demo login {AdminEmail} with its default password. " +
+                "Change that password or deactivate the account before running outside Development.");
+    }
+
+    /// <summary>
     /// Seed the platform-level SuperAdmin. This is a separate account from any tenant
     /// admin — mirrors UltimatePOS's split where superadmin / business-admin are distinct
     /// logins. The user lives inside the demo tenant for FK purposes but their SuperAdmin
@@ -228,9 +274,40 @@ public sealed class DbInitializer(
     /// </summary>
     private async Task EnsureSuperAdminUserAsync()
     {
+        // Development keeps the documented password so a fresh checkout just works.
+        // Anywhere else the password must be supplied, and the documented one is refused.
+        var configured = string.IsNullOrWhiteSpace(_seed.SuperAdminPassword) ? null : _seed.SuperAdminPassword;
+        if (!_seed.IsDevelopment && configured == SuperAdminPassword)
+            throw new InvalidOperationException(
+                "Seed:SuperAdminPassword is set to the development default. Choose a different password.");
+        var password = configured ?? (_seed.IsDevelopment ? SuperAdminPassword : null);
+
         var superAdmin = await userManager.FindByEmailAsync(SuperAdminEmail);
+        if (superAdmin is not null && !_seed.IsDevelopment
+            && await userManager.CheckPasswordAsync(superAdmin, SuperAdminPassword))
+        {
+            // The account exists with the development password (a dev database being
+            // promoted). Replace it rather than run with a password anyone can look up.
+            if (password is null)
+                throw new InvalidOperationException(
+                    $"{SuperAdminEmail} still has the development password. " +
+                    "Set Seed:SuperAdminPassword (environment variable Seed__SuperAdminPassword) to replace it.");
+            var token = await userManager.GeneratePasswordResetTokenAsync(superAdmin);
+            var reset = await userManager.ResetPasswordAsync(superAdmin, token, password);
+            if (!reset.Succeeded)
+                throw new InvalidOperationException(
+                    "Failed to replace the SuperAdmin password: " + string.Join("; ",
+                        reset.Errors.Select(e => e.Description)));
+            logger.LogWarning("Replaced the development password on {Email}", SuperAdminEmail);
+        }
+
         if (superAdmin is null)
         {
+            if (password is null)
+                throw new InvalidOperationException(
+                    "No SuperAdmin account exists and no password was supplied for one. " +
+                    "Set Seed:SuperAdminPassword (environment variable Seed__SuperAdminPassword) for the first start.");
+
             superAdmin = new AppUser
             {
                 Id = Guid.NewGuid(),
@@ -241,7 +318,7 @@ public sealed class DbInitializer(
                 TenantId = DemoTenantId,
                 IsActive = true
             };
-            var result = await userManager.CreateAsync(superAdmin, SuperAdminPassword);
+            var result = await userManager.CreateAsync(superAdmin, password);
             if (!result.Succeeded)
                 throw new InvalidOperationException(
                     "Failed to create SuperAdmin user: " + string.Join("; ",

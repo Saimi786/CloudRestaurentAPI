@@ -127,9 +127,15 @@ var moduleAssemblies = moduleRegistry.EnabledModules
     .ToArray();
 builder.Services.AddApplication(moduleAssemblies);
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.PostConfigure<CloudRestaurent.Infrastructure.Persistence.SeedOptions>(
+    o => o.IsDevelopment = builder.Environment.IsDevelopment());
 
 var jwt = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
     ?? throw new InvalidOperationException("Missing 'Jwt' configuration section.");
+// HMAC-SHA256 needs a 256-bit key; anything shorter can be guessed offline from one token.
+if (!builder.Environment.IsDevelopment() && jwt.SigningKey.Length < 32)
+    throw new InvalidOperationException(
+        "Jwt:SigningKey must be at least 32 characters. Set it with the Jwt__SigningKey environment variable.");
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -153,6 +159,7 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddMemoryCache();
+CloudRestaurent.Api.Common.PublicRateLimits.AddPublicRateLimits(builder.Services);
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider, PermissionPolicyProvider>();
 builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, PermissionAuthorizationHandler>();
 builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, VerticalAuthorizationHandler>();
@@ -160,8 +167,22 @@ builder.Services.AddScoped<CloudRestaurent.Application.Common.Abstractions.IVert
 // SuperAdmin is the top of the role hierarchy, so give it every role — otherwise the
 // plain [Authorize(Roles = ...)] lists (which mostly don't name it) lock it out.
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authentication.IClaimsTransformation, SuperAdminRoleExpansion>();
+// Which web origins may call the API from a browser. Empty outside Development means
+// "none": the SPA is then expected on the same origin as the API, behind one proxy.
+var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+if (corsOrigins.Length == 0 && builder.Environment.IsDevelopment())
+    corsOrigins = ["http://localhost:4200"];
+// Trust X-Forwarded-For / -Proto from the reverse proxy so rate limits see the guest's
+// address, not the proxy's. Loopback is trusted by default; list any other proxy here.
+builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+                       | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+    foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [])
+        if (System.Net.IPAddress.TryParse(proxy, out var ip)) o.KnownProxies.Add(ip);
+});
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
-    .WithOrigins("http://localhost:4200")
+    .WithOrigins(corsOrigins)
     .AllowAnyHeader()
     .AllowAnyMethod()
     .AllowCredentials()));
@@ -198,6 +219,7 @@ if (app.Environment.IsDevelopment())
 // actually received. The other way round, the exception passes through Serilog before the
 // handler converts it, and every handled NotFound/validation/business-rule error is logged
 // as an unhandled 500 — which is exactly the noise that makes an error log useless.
+app.UseForwardedHeaders();
 app.UseSerilogRequestLogging();
 app.UseExceptionHandler();
 // Serve tenant uploads (logos, future images) from ContentRoot/wwwroot/uploads at /uploads/*.
@@ -220,8 +242,11 @@ if (!app.Environment.IsDevelopment())
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 app.UseMiddleware<CloudRestaurent.Api.Common.IdempotencyMiddleware>();
 app.MapControllers();
+// What a till knocks on to find out whether the server is back. Deliberately does nothing.
+app.MapGet("/api/v1/ping", () => Results.NoContent()).AllowAnonymous();
 app.MapHub<KitchenHub>("/hubs/kitchen");
 
 app.Run();
