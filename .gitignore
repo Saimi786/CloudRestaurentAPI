@@ -21,6 +21,10 @@ appsettings.*.Local.json
 *.pfx
 *.snk
 secrets.json
+.env
+.env.*
+*.publishsettings
+*.pubxml
 
 # Logs
 *.log
@@ -28,6 +32,11 @@ logs/
 
 # Uploaded files at runtime
 src/CloudRestaurent.Api/wwwroot/uploads/
+
+# Local databases and backups
+*.mdf
+*.ldf
+*.bak
 
 # OS
 .DS_Store

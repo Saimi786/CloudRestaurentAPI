@@ -41,9 +41,9 @@ public sealed class ImportContactsHandler(IAppDbContext db, ITenantContext tenan
                 [new ImportRowError(0, "header", "CSV must include a header row and at least one data row.")]);
 
         var header = rows[0].Select(h => h.Trim()).ToList();
-        var headerIdx = header
-            .Select((h, i) => (h, i))
-            .ToDictionary(p => p.h, p => p.i, StringComparer.OrdinalIgnoreCase);
+        // First one wins if a column is repeated (Excel also leaves empty trailing columns).
+        var headerIdx = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < header.Count; i++) headerIdx.TryAdd(header[i], i);
 
         var requiredColumns = request.Type == ContactType.Supplier
             ? new[] { "FullName", "SupplierBusinessName" }
@@ -56,11 +56,14 @@ public sealed class ImportContactsHandler(IAppDbContext db, ITenantContext tenan
 
         // For phone-uniqueness we pull all existing phones — same reasoning as the product
         // importer: cheaper than per-row queries on a typical bulk-import size of ~1k rows.
-        var existingPhones = await db.Set<Customer>().AsNoTracking()
-            .Where(c => c.Phone != null)
-            .Select(c => c.Phone!)
+        var existing = await db.Set<Customer>().AsNoTracking()
+            .Select(c => new { c.Phone, c.FullName })
             .ToListAsync(ct);
-        var phoneSet = new HashSet<string>(existingPhones, StringComparer.OrdinalIgnoreCase);
+        var phoneSet = new HashSet<string>(
+            existing.Where(c => c.Phone != null).Select(c => c.Phone!), StringComparer.OrdinalIgnoreCase);
+        // Without a phone the name is all there is to spot a file uploaded twice.
+        var nameSet = new HashSet<string>(
+            existing.Select(c => c.FullName), StringComparer.OrdinalIgnoreCase);
 
         var groups = await db.Set<CustomerGroup>().AsNoTracking()
             .ToDictionaryAsync(g => g.Name, g => g.Id, StringComparer.OrdinalIgnoreCase, ct);
@@ -83,6 +86,17 @@ public sealed class ImportContactsHandler(IAppDbContext db, ITenantContext tenan
             var phone = Get("Phone");
             if (!string.IsNullOrWhiteSpace(phone) && phoneSet.Contains(phone))
             { errors.Add(new(line, "Phone", $"Phone '{phone}' already exists.")); continue; }
+
+            if (string.IsNullOrWhiteSpace(phone) && nameSet.Contains(fullName))
+            { errors.Add(new(line, "FullName", $"'{fullName}' already exists. Add a phone number if this is someone else.")); continue; }
+
+            // Checked here because one over-long value would otherwise fail the whole save.
+            var tooLong = new (string Column, int Max)[]
+                { ("FullName", 200), ("Phone", 50), ("Email", 256), ("TaxNumber", 50),
+                  ("SupplierBusinessName", 200), ("Notes", 2000) }
+                .Where(c => Get(c.Column)?.Length > c.Max).ToList();
+            if (tooLong.Count > 0)
+            { errors.Add(new(line, tooLong[0].Column, $"Longer than {tooLong[0].Max} characters.")); continue; }
 
             var openingBalance = 0m;
             var openingRaw = Get("OpeningBalance");
@@ -124,6 +138,7 @@ public sealed class ImportContactsHandler(IAppDbContext db, ITenantContext tenan
 
             db.Set<Customer>().Add(customer);
             if (!string.IsNullOrWhiteSpace(phone)) phoneSet.Add(phone);
+            nameSet.Add(fullName);
             imported++;
         }
 

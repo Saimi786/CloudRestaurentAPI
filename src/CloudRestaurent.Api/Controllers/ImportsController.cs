@@ -23,10 +23,11 @@ public sealed class ImportsController(IMediator mediator) : ControllerBase
 {
     [HttpPost("products")]
     [RequestSizeLimit(10_000_000)] // 10 MB cap; ~50k product rows worth
-    public async Task<ActionResult<ImportResultDto>> Products(IFormFile file, CancellationToken ct)
+    public async Task<ActionResult<ImportResultDto>> Products(
+        IFormFile file, CancellationToken ct, [FromQuery] bool createMissing = false)
     {
         var csv = await ReadCsvAsync(file);
-        return Ok(await mediator.Send(new ImportProductsCommand(csv), ct));
+        return Ok(await mediator.Send(new ImportProductsCommand(csv, createMissing), ct));
     }
 
     [HttpPost("customers")]
@@ -57,7 +58,7 @@ public sealed class ImportsController(IMediator mediator) : ControllerBase
         if (ext is not (".csv" or ".txt"))
             throw new ValidationException(new Dictionary<string, string[]>
             {
-                ["file"] = ["Only .csv files are accepted."]
+                ["file"] = ["Only .csv files are accepted. In Excel choose File > Save As > CSV UTF-8."]
             });
 
         using var reader = new StreamReader(file.OpenReadStream());
