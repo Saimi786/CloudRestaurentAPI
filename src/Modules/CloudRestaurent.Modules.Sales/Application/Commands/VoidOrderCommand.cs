@@ -3,6 +3,7 @@ using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Modules.Sales.Application.Common;
 using CloudRestaurent.Modules.Sales.Application.Dtos;
+using CloudRestaurent.Modules.Contacts.Domain;
 using CloudRestaurent.Modules.Restaurant.Domain;
 using CloudRestaurent.Modules.Sales.Domain;
 using MediatR;
@@ -22,6 +23,11 @@ public sealed class VoidOrderHandler(IAppDbContext db, KitchenDispatcher kitchen
         currentUser.EnsureCanAccess(order.BranchId);
         try { order.Void(); }
         catch (InvalidOperationException ex) { throw new BusinessRuleException(ex.Message); }
+
+        // Points spent on an order that never happened go back.
+        if (order.RewardPointsRedeemed > 0 && order.CustomerId is { } customerId)
+            (await db.Set<Customer>().FirstOrDefaultAsync(c => c.Id == customerId, ct))
+                ?.ReverseRedemption(order.RewardPointsRedeemed);
 
         // Free table if assigned
         if (order.TableId is { } tid)

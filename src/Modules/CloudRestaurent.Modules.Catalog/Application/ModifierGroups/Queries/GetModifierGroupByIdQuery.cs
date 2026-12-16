@@ -29,7 +29,8 @@ public sealed class GetModifierGroupByIdHandler(IAppDbContext db)
             .Select(m => new ModifierDto(
                 m.Id, m.Name,
                 m.PriceAdjustment.Amount, m.PriceAdjustment.Currency,
-                m.DisplayOrder, m.IsDefault))
+                m.DisplayOrder, m.IsDefault,
+                m.IngredientProductId, m.IngredientQuantity, m.IngredientUnitId))
             .ToListAsync(ct);
 
         return new ModifierGroupDto(

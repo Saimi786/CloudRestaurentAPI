@@ -31,6 +31,7 @@ public sealed class ModifierConfiguration : IEntityTypeConfiguration<Modifier>
         builder.HasKey(m => m.Id);
 
         builder.Property(m => m.Name).HasMaxLength(150).IsRequired();
+        builder.Property(m => m.IngredientQuantity).HasPrecision(18, 6);
         builder.HasIndex(m => m.ModifierGroupId);
         builder.HasIndex(m => new { m.ModifierGroupId, m.Name }).IsUnique();
 

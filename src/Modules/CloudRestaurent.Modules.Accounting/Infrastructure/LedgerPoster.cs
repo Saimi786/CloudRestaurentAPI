@@ -1,5 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Modules.Accounting.Domain;
+using CloudRestaurent.Modules.Catalog.Domain;
 using CloudRestaurent.Modules.Inventory.Domain;
 using CloudRestaurent.Modules.Sales.Domain;
 using CloudRestaurent.Modules.Contacts.Domain;
@@ -119,6 +120,21 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
 
         if (lines.Count == 0) return;
 
+        // What the goods cost us, as worked out when the stock left: expense up, inventory down.
+        var cost = await db.Set<OrderLine>().AsNoTracking()
+            .Where(l => l.OrderId == orderId).SumAsync(l => (decimal?)l.CostAmount, ct) ?? 0m;
+        if (cost > 0 && byCode.TryGetValue("5000", out var cogsAcct) && byCode.TryGetValue("1200", out var inventoryAcct))
+        {
+            lines.Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, cogsAcct.Id, LedgerSide.Debit,
+                cost, ccy, "Sale", orderId,
+                $"Cost of goods on {order.OrderNumber}", batchId, operationDate));
+            lines.Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, inventoryAcct.Id, LedgerSide.Credit,
+                cost, ccy, "Sale", orderId,
+                $"Stock used on {order.OrderNumber}", batchId, operationDate));
+        }
+
         // Sanity: debits should equal credits (within rounding).
         var debits = lines.Where(l => l.Side == LedgerSide.Debit).Sum(l => l.Amount);
         var credits = lines.Where(l => l.Side == LedgerSide.Credit).Sum(l => l.Amount);
@@ -211,6 +227,26 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
                 Guid.NewGuid(), tenantId, taxPayableAcct.Id, LedgerSide.Debit,
                 refundTax, ccy, "Refund", refundId,
                 $"Tax reversal on {order.OrderNumber}", batchId, op));
+        }
+
+        // Goods that went back on the shelf are stock again, not a cost. Food that was made
+        // and returned stays a cost: the ingredients are gone either way.
+        var restocked = await (
+            from rl in db.Set<RefundLine>().AsNoTracking()
+            join ol in db.Set<OrderLine>().AsNoTracking() on rl.OrderLineId equals ol.Id
+            where rl.RefundId == refundId && rl.Restock && ol.CostAmount > 0
+            select new { rl.Quantity, Sold = ol.Quantity, ol.CostAmount }).ToListAsync(ct);
+        var costBack = Math.Round(restocked.Sum(r => r.CostAmount * r.Quantity / r.Sold), 4);
+        if (costBack > 0 && byCode.TryGetValue("5000", out var cogsAcct) && byCode.TryGetValue("1200", out var inventoryAcct))
+        {
+            lines.Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, inventoryAcct.Id, LedgerSide.Debit,
+                costBack, ccy, "Refund", refundId,
+                $"Back in stock from {order.OrderNumber}", batchId, op));
+            lines.Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, cogsAcct.Id, LedgerSide.Credit,
+                costBack, ccy, "Refund", refundId,
+                $"Cost reversal on {order.OrderNumber}", batchId, op));
         }
 
         var debits = lines.Where(l => l.Side == LedgerSide.Debit).Sum(l => l.Amount);
@@ -387,6 +423,106 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
                     c.OpeningBalance.Amount, c.OpeningBalance.Currency, source, c.Id,
                     "Customer opening balance", batchId, c.CreatedAt));
         }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostSupplierOpeningBalancesAsync(Guid tenantId, CancellationToken ct)
+    {
+        const string openingSource = "OpeningBalance", paymentSource = "SupplierPayment";
+        var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
+            .ToDictionary(a => a.Code);
+        if (!byCode.TryGetValue("2100", out var ap) || !byCode.TryGetValue("3000", out var equity)) return;
+
+        var openings = await db.Set<Customer>().AsNoTracking()
+            .Where(c => c.Type == ContactType.Supplier && c.OpeningBalance.Amount > 0
+                     && !db.Set<AccountTransaction>().Any(t => t.SourceType == openingSource && t.SourceId == c.Id))
+            .ToListAsync(ct);
+        foreach (var c in openings)
+            foreach (var (account, side) in new[] { (equity, LedgerSide.Debit), (ap, LedgerSide.Credit) })
+                db.Set<AccountTransaction>().Add(new AccountTransaction(
+                    Guid.NewGuid(), tenantId, account.Id, side,
+                    c.OpeningBalance.Amount, c.OpeningBalance.Currency, openingSource, c.Id,
+                    "Supplier opening balance", $"OPEN-{c.Id:N}", c.CreatedAt));
+
+        // The part spread over bills is posted per bill; this is what was left over.
+        var payments = await db.Set<ContactPayment>().AsNoTracking()
+            .Where(p => p.Direction == ContactPaymentDirection.Out && p.Amount.Amount > p.AllocatedAmount
+                     && !db.Set<AccountTransaction>().Any(t => t.SourceType == paymentSource && t.SourceId == p.Id))
+            .ToListAsync(ct);
+        foreach (var p in payments)
+        {
+            var paidFrom = p.Method switch
+            {
+                ContactPaymentMethod.Cash => byCode.GetValueOrDefault("1000"),
+                ContactPaymentMethod.Wallet => byCode.GetValueOrDefault("1020") ?? byCode.GetValueOrDefault("1010"),
+                _ => byCode.GetValueOrDefault("1010")
+            };
+            if (paidFrom is null) continue;
+            var when = new DateTimeOffset(p.PaidOn.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            foreach (var (account, side) in new[] { (ap, LedgerSide.Debit), (paidFrom, LedgerSide.Credit) })
+                db.Set<AccountTransaction>().Add(new AccountTransaction(
+                    Guid.NewGuid(), tenantId, account.Id, side,
+                    p.Amount.Amount - p.AllocatedAmount, p.Amount.Currency, paymentSource, p.Id,
+                    $"Paid to supplier {p.Number}", $"SPAY-{p.Id:N}", when));
+        }
+        if (openings.Count + payments.Count > 0) await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostStockAdjustmentAsync(Guid tenantId, Guid stockMovementId, CancellationToken ct)
+    {
+        var batchId = $"STOCK-{stockMovementId:N}";
+        if (await db.Set<AccountTransaction>().AnyAsync(t => t.BatchId == batchId, ct)) return;
+
+        var m = await db.Set<StockMovement>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == stockMovementId, ct);
+        if (m is null || m.Type is not (StockMovementType.Adjustment or StockMovementType.Wastage or StockMovementType.Purchase))
+            return;
+
+        var price = await db.Set<Product>().AsNoTracking().Where(p => p.Id == m.ProductId)
+            .Select(p => new { Cost = EF.Property<decimal?>(p, "CostPriceAmount"), p.BasePrice.Currency })
+            .FirstOrDefaultAsync(ct);
+        var value = Math.Round(Math.Abs(m.QuantityInProductUnit) * (price?.Cost ?? 0m), 4);
+        if (value <= 0) return;
+
+        var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
+            .ToDictionary(a => a.Code);
+        if (!byCode.TryGetValue("1200", out var inventory)) return;
+
+        var stockIn = m.QuantityInProductUnit > 0;
+        // Stock brought in from outside the system (the first count, or goods recorded with
+        // no supplier) is capital, not a gain. Later counts up undo earlier counts down.
+        var broughtIn = stockIn && (m.Type == StockMovementType.Purchase
+            || !await db.Set<StockMovement>().AnyAsync(x =>
+                x.Id != m.Id && x.BranchId == m.BranchId && x.ProductId == m.ProductId, ct));
+        if (!byCode.TryGetValue(broughtIn ? "3000" : "5200", out var other)) return;
+
+        foreach (var (account, side) in new[]
+                 {
+                     (inventory, stockIn ? LedgerSide.Debit : LedgerSide.Credit),
+                     (other, stockIn ? LedgerSide.Credit : LedgerSide.Debit)
+                 })
+            db.Set<AccountTransaction>().Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, account.Id, side, value, price!.Currency,
+                "StockAdjustment", m.Id, $"Stock {m.Type}", batchId, m.OccurredAt));
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostSupplierBillDifferenceAsync(
+        Guid tenantId, Guid billId, decimal difference, string currency, CancellationToken ct)
+    {
+        if (difference == 0) return;
+        var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
+            .ToDictionary(a => a.Code);
+        if (!byCode.TryGetValue("1200", out var inventory) || !byCode.TryGetValue("2100", out var ap)) return;
+
+        var batchId = $"BILLADJ-{Guid.NewGuid():N}";
+        foreach (var (account, side) in new[]
+                 {
+                     (inventory, difference > 0 ? LedgerSide.Debit : LedgerSide.Credit),
+                     (ap, difference > 0 ? LedgerSide.Credit : LedgerSide.Debit)
+                 })
+            db.Set<AccountTransaction>().Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, account.Id, side, Math.Abs(difference), currency,
+                "BillDifference", billId, "Supplier invoice differs from goods received", batchId, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync(ct);
     }
 

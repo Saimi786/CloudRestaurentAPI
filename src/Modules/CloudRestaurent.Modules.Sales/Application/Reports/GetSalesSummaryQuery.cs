@@ -29,7 +29,8 @@ public sealed class GetSalesSummaryHandler(IAppDbContext db)
         var rows = await orders
             .Select(o => new {
                 ClosedAt = o.ClosedAt!.Value,
-                o.SubtotalAmount, o.TaxAmount, o.DiscountAmount, o.GrandTotalAmount
+                o.SubtotalAmount, o.TaxAmount, o.GrandTotalAmount,
+                DiscountAmount = o.DiscountAmount + o.PromotionDiscountAmount + o.RewardPointsRedeemedAmount
             })
             .ToListAsync(ct);
         var offset = TimeSpan.FromMinutes(Math.Clamp(request.UtcOffsetMinutes, -14 * 60, 14 * 60));

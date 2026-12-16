@@ -10,9 +10,13 @@ public class Payment : Entity<Guid>
     public string? Reference { get; private set; }
     public DateTimeOffset PaidAt { get; private set; }
 
+    /// <summary>The cashier's shift it was taken in, whatever the method. Null when none was open.</summary>
+    public Guid? CashRegisterShiftId { get; private set; }
+
     private Payment() { }
 
-    public Payment(Guid id, Guid orderId, PaymentMethod method, Money amount, string? reference, DateTimeOffset paidAt)
+    public Payment(Guid id, Guid orderId, PaymentMethod method, Money amount, string? reference, DateTimeOffset paidAt,
+        Guid? cashRegisterShiftId = null)
     {
         if (amount.Amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount), "Payment amount must be > 0.");
@@ -23,5 +27,6 @@ public class Payment : Entity<Guid>
         Amount = amount;
         Reference = reference;
         PaidAt = paidAt;
+        CashRegisterShiftId = cashRegisterShiftId;
     }
 }

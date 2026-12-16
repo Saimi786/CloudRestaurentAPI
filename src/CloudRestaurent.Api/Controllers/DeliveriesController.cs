@@ -59,6 +59,14 @@ public sealed class DeliveriesController(IMediator mediator, ICurrentUser curren
     public Task<ActionResult<DeliveryDto>> Delivered(Guid id, CancellationToken ct) =>
         Change(id, DeliveryAction.Delivered, null, ct);
 
+    public sealed record SettleBody(Modules.Sales.Domain.PaymentMethod Method);
+
+    /// <summary>Take the money the rider collected and close the sale.</summary>
+    [HttpPost("{id:guid}/settle")]
+    [Authorize(Roles = Dispatchers)]
+    public async Task<ActionResult<DeliveryDto>> Settle(Guid id, [FromBody] SettleBody body, CancellationToken ct) =>
+        Ok(await mediator.Send(new SettleDeliveryCommand(id, body.Method), ct));
+
     public sealed record FailedBody(string? Reason);
 
     [HttpPost("{id:guid}/failed")]

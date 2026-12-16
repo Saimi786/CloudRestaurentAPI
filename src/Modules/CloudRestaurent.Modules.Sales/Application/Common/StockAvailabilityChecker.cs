@@ -31,10 +31,12 @@ public sealed class StockAvailabilityChecker(IAppDbContext db)
     /// <paramref name="productId"/> to this order would oversell a protected product.
     /// </summary>
     public async Task EnsureCanSellAsync(
-        Order order, Guid productId, decimal quantity, CancellationToken ct)
+        Order order, Guid productId, decimal quantity, CancellationToken ct,
+        IReadOnlyList<(Guid ProductId, decimal Quantity, Guid UnitId)>? options = null)
     {
         // What this new line needs, keyed by the product that actually leaves the shelf.
         var required = await ResolveRequirementsAsync([(productId, quantity)], ct);
+        await AddOptionsAsync(required, options ?? [], ct);
         if (required.Count == 0) return;
 
         // Only products that opted out of overselling can block anything.
@@ -52,6 +54,13 @@ public sealed class StockAvailabilityChecker(IAppDbContext db)
             .ToListAsync(ct);
         var committed = await ResolveRequirementsAsync(
             existingLines.Select(l => (l.ProductId, l.Quantity)).ToList(), ct);
+        var existingOptions = await (
+            from m in db.Set<OrderLineModifier>().AsNoTracking()
+            join l in db.Set<OrderLine>().AsNoTracking() on m.OrderLineId equals l.Id
+            where l.OrderId == order.Id && m.IngredientProductId != null
+            select new { Id = m.IngredientProductId!.Value, Each = m.IngredientQuantity!.Value, l.Quantity, Unit = m.IngredientUnitId!.Value })
+            .ToListAsync(ct);
+        await AddOptionsAsync(committed, existingOptions.Select(o => (o.Id, o.Each * o.Quantity, o.Unit)).ToList(), ct);
 
         var protectedIds = protectedProducts.Select(p => p.Id).ToList();
         var balances = await db.Set<StockBalance>().AsNoTracking()
@@ -175,6 +184,23 @@ public sealed class StockAvailabilityChecker(IAppDbContext db)
         }
 
         return result;
+    }
+
+    /// <summary>Add what chosen options use, converted to each product's own unit.</summary>
+    private async Task AddOptionsAsync(
+        Dictionary<Guid, decimal> map, IReadOnlyList<(Guid ProductId, decimal Quantity, Guid UnitId)> options, CancellationToken ct)
+    {
+        if (options.Count == 0) return;
+        var ids = options.Select(o => o.ProductId).Distinct().ToList();
+        var productUnits = await db.Set<Product>().AsNoTracking().Where(p => ids.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.UnitId, ct);
+        var unitIds = options.Select(o => o.UnitId).Concat(productUnits.Values).Distinct().ToList();
+        var factors = await db.Set<Unit>().AsNoTracking().Where(u => unitIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.ConversionFactor, ct);
+        foreach (var (id, quantity, unitId) in options)
+            if (productUnits.TryGetValue(id, out var own)
+                && factors.TryGetValue(unitId, out var from) && factors.TryGetValue(own, out var to) && to != 0)
+                Add(map, id, quantity * from / to);
     }
 
     private static void Add(Dictionary<Guid, decimal> map, Guid key, decimal value) =>

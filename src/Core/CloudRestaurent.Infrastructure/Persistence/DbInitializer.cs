@@ -80,7 +80,8 @@ public sealed class DbInitializer(
         new("4500", "Discounts Given",     AccountClass.Revenue),  // contra-revenue, debit-natured in practice
         // Expenses — debit-natured
         new("5000", "Cost of Goods Sold",  AccountClass.Expense),
-        new("5100", "General Expense",     AccountClass.Expense)
+        new("5100", "General Expense",     AccountClass.Expense),
+        new("5200", "Stock Loss & Adjustments", AccountClass.Expense)
     ];
 
     /// <summary>

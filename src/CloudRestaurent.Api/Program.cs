@@ -155,6 +155,35 @@ builder.Services
             NameClaimType = "name",
             RoleClaimType = "role"
         };
+        // A token outlives the decision to switch someone off, so check the account itself.
+        // Remembered for 30 seconds: that is how long a deactivated user can carry on.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                if (!Guid.TryParse(context.Principal?.FindFirst("sub")?.Value, out var userId))
+                {
+                    context.Fail("Token names no user.");
+                    return;
+                }
+                var services = context.HttpContext.RequestServices;
+                var cache = services.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
+                var key = $"user-active:{userId}";
+                if (!cache.TryGetValue(key, out var known) || known is not bool active)
+                {
+                    // Its own scope: the request's services must not be built before the
+                    // request has a signed-in user.
+                    await using var scope = services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
+                    active = await scope.ServiceProvider
+                        .GetRequiredService<CloudRestaurent.Application.Common.Abstractions.IIdentityService>()
+                        .IsUserActiveAsync(userId, context.HttpContext.RequestAborted);
+                    using var entry = cache.CreateEntry(key);
+                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30);
+                    entry.Value = active;
+                }
+                if (!active) context.Fail("This account has been switched off.");
+            }
+        };
     });
 
 builder.Services.AddAuthorization();

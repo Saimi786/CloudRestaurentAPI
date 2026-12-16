@@ -973,6 +973,16 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                     b.Property<int>("DisplayOrder")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("IngredientProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("IngredientQuantity")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<Guid?>("IngredientUnitId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<bool>("IsDefault")
                         .HasColumnType("bit");
 
@@ -3645,6 +3655,10 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal>("CostAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<decimal>("KitchenSentQuantity")
                         .ValueGeneratedOnAdd()
                         .HasPrecision(18, 6)
@@ -3727,6 +3741,16 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("IngredientProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("IngredientQuantity")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<Guid?>("IngredientUnitId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ModifierId")
                         .HasColumnType("uniqueidentifier");
 
@@ -3799,6 +3823,9 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("CashRegisterShiftId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("Method")
                         .HasColumnType("int");
 
@@ -3829,6 +3856,8 @@ namespace CloudRestaurent.Infrastructure.Persistence.Migrations
                         });
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CashRegisterShiftId");
 
                     b.HasIndex("OrderId");
 

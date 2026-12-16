@@ -1,5 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
+using CloudRestaurent.Modules.Inventory.Application.Payments;
 using CloudRestaurent.Modules.Inventory.Application.PurchaseOrders.Dtos;
 using CloudRestaurent.Modules.Inventory.Application.PurchaseOrders.Queries;
 using CloudRestaurent.Modules.Inventory.Domain;
@@ -13,7 +14,8 @@ namespace CloudRestaurent.Modules.Inventory.Application.PurchaseOrders.Commands;
 /// <summary>
 /// GRN — receive (some or all of) a PO. Each line tells us how much of the ordered qty
 /// just walked in. Creates StockMovement(Purchase) per line, advances the PO state, posts
-/// GL inventory/AP entries, and (on full receive) auto-creates a SupplierBill.
+/// GL inventory/AP entries, raises a SupplierBill for what arrived, and moves each
+/// product's cost to the average of what is on the shelf and what just came in.
 /// </summary>
 public sealed record ReceivePurchaseOrderCommand(
     Guid PurchaseOrderId,
@@ -51,12 +53,26 @@ public sealed class ReceivePurchaseOrderHandler(
             .FirstOrDefaultAsync(p => p.Id == request.PurchaseOrderId, ct)
             ?? throw new NotFoundException("PurchaseOrder", request.PurchaseOrderId);
 
+        // Receiving moves stock; it belongs to whoever works at that branch.
+        currentUser.EnsureCanAccess(po.BranchId);
+        if (po.Status is not (PurchaseOrderStatus.Sent or PurchaseOrderStatus.PartialReceived))
+            throw new BusinessRuleException($"Cannot receive against a purchase order that is {po.Status}.");
+
+        await using var tx = await db.BeginTransactionAsync(ct);
+
         var unitIds = po.Lines.Select(l => l.UnitId).Distinct().ToList();
         var productIds = po.Lines.Select(l => l.ProductId).Distinct().ToList();
-        var productUnitIds = await db.Set<CloudRestaurent.Modules.Catalog.Domain.Product>().AsNoTracking()
-            .Where(p => productIds.Contains(p.Id))
-            .Select(p => new { p.Id, p.UnitId })
-            .ToDictionaryAsync(p => p.Id, p => p.UnitId, ct);
+        var products = await db.Set<CloudRestaurent.Modules.Catalog.Domain.Product>()
+            .Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+        var productUnitIds = products.ToDictionary(p => p.Key, p => p.Value.UnitId);
+        // Held everywhere, not just here: a product has one cost across the business.
+        var onHand = (await db.Set<StockBalance>().AsNoTracking()
+                .Where(b => productIds.Contains(b.ProductId))
+                .Select(b => new { b.ProductId, b.Quantity }).ToListAsync(ct))
+            .GroupBy(b => b.ProductId).ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+        var balances = await db.Set<StockBalance>()
+            .Where(b => b.BranchId == po.BranchId && productIds.Contains(b.ProductId))
+            .ToDictionaryAsync(b => b.ProductId, ct);
         var allUnitIds = unitIds.Concat(productUnitIds.Values).Distinct().ToList();
         var unitsById = await db.Set<Unit>().AsNoTracking()
             .Where(u => allUnitIds.Contains(u.Id))
@@ -71,7 +87,8 @@ public sealed class ReceivePurchaseOrderHandler(
             var line = po.Lines.FirstOrDefault(l => l.Id == input.LineId)
                 ?? throw new BusinessRuleException($"Line {input.LineId} not on this PO.");
 
-            line.RecordReceipt(input.Quantity);
+            try { line.RecordReceipt(input.Quantity); }
+            catch (InvalidOperationException ex) { throw new BusinessRuleException(ex.Message); }
 
             // Convert receipt qty to product unit for the StockBalance update.
             if (!unitsById.TryGetValue(line.UnitId, out var lineUnit) ||
@@ -89,14 +106,29 @@ public sealed class ReceivePurchaseOrderHandler(
                 occurredAt,
                 contactId: po.SupplierId));
 
-            var balance = await db.Set<StockBalance>()
-                .FirstOrDefaultAsync(b => b.BranchId == po.BranchId && b.ProductId == line.ProductId, ct);
-            if (balance is null)
+            if (!balances.TryGetValue(line.ProductId, out var balance))
             {
                 balance = new StockBalance(Guid.NewGuid(), tenantId, po.BranchId, line.ProductId);
                 db.Set<StockBalance>().Add(balance);
+                balances[line.ProductId] = balance;
             }
             balance.Apply(qtyInProductUnit, occurredAt);
+
+            // Weighted average cost. Stock at or below zero has nothing to average with, so
+            // the new price simply becomes the cost.
+            var entry = db.Entry(products[line.ProductId]);
+            var held = Math.Max(0m, onHand.GetValueOrDefault(line.ProductId));
+            var oldCost = (decimal?)entry.Property("CostPriceAmount").CurrentValue;
+            var paid = line.UnitCost * prodUnit.ConversionFactor / lineUnit.ConversionFactor;
+            var newCost = oldCost is > 0 && held > 0
+                ? (held * oldCost.Value + qtyInProductUnit * paid) / (held + qtyInProductUnit)
+                : paid;
+            if (newCost > 0)
+            {
+                entry.Property("CostPriceAmount").CurrentValue = Math.Round(newCost, 4);
+                entry.Property("CostPriceCurrency").CurrentValue = po.Currency;
+            }
+            onHand[line.ProductId] = onHand.GetValueOrDefault(line.ProductId) + qtyInProductUnit;
 
             grnValue += Math.Round(input.Quantity * line.UnitCost, 4);
         }
@@ -111,33 +143,32 @@ public sealed class ReceivePurchaseOrderHandler(
                 tenantId, po.Id, grnBatchId, grnValue, po.Currency, occurredAt, ct);
         }
 
-        // On full close, create the supplier bill (one bill per fully-received PO).
-        // Receiving moves stock; it belongs to whoever works at that branch.
-        currentUser.EnsureCanAccess(po.BranchId);
-
-        if (po.Status == PurchaseOrderStatus.Closed)
+        // Every delivery is owed for when it arrives, whether or not the rest ever comes. An
+        // order part-received before bills worked this way catches up here.
+        var billed = (await db.Set<SupplierBill>().AsNoTracking()
+                .Where(b => b.PurchaseOrderId == po.Id && b.Status != SupplierBillStatus.Cancelled)
+                .Select(b => b.ExpectedAmount ?? b.Amount).ToListAsync(ct)).Sum();
+        var toBill = po.Lines.Sum(l => Math.Round(l.ReceivedQuantity * l.UnitCost, 4)) - billed;
+        if (toBill > 0)
         {
-            var existing = await db.Set<SupplierBill>().AnyAsync(b => b.PurchaseOrderId == po.Id, ct);
-            if (!existing)
-            {
-                var seq = await db.Set<SupplierBill>().CountAsync(ct) + 1;
-                var bill = new SupplierBill(
-                    Guid.NewGuid(), tenantId, po.SupplierId, po.Id, po.BranchId,
-                    $"BILL-{seq:D5}", request.SupplierBillReference,
-                    request.BillDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
-                    request.DueDate,
-                    po.GrandTotalAmount, po.Currency, null);
+            var seq = await db.Set<SupplierBill>().CountAsync(ct) + 1;
+            var bill = new SupplierBill(
+                Guid.NewGuid(), tenantId, po.SupplierId, po.Id, po.BranchId,
+                $"BILL-{seq:D5}", request.SupplierBillReference,
+                request.BillDate ?? DateOnly.FromDateTime(DateTime.UtcNow),
+                request.DueDate, toBill, po.Currency, null);
 
-                // Auto-match: bill amount === PO grand total === sum(received × cost), so this
-                // typically lands as Matched. If the supplier later issues a different invoice
-                // the user edits the bill amount and re-runs match.
-                var expected = po.Lines.Sum(l => Math.Round(l.ReceivedQuantity * l.UnitCost, 4));
-                bill.RecordMatch(expected, tolerance: 0.01m, userId: Guid.Empty, overrideReason: null);
+            // Matches by construction. If the supplier's own invoice says something else the
+            // user edits the bill amount and re-runs the match.
+            bill.RecordMatch(toBill, tolerance: 0.01m, userId: Guid.Empty, overrideReason: null);
+            db.Set<SupplierBill>().Add(bill);
+            await db.SaveChangesAsync(ct);
 
-                db.Set<SupplierBill>().Add(bill);
-                await db.SaveChangesAsync(ct);
-            }
+            await SupplierAccount.ApplyCreditAsync(
+                db, ledger, tenantId, po.SupplierId, currentUser.UserId ?? Guid.Empty, ct);
         }
+
+        if (tx is not null) await tx.CommitAsync(ct);
 
         return await mediator.Send(new GetPurchaseOrderByIdQuery(po.Id), ct);
     }

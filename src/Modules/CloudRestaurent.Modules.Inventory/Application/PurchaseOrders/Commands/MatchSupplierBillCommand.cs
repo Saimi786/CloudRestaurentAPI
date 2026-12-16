@@ -46,7 +46,11 @@ public sealed class MatchSupplierBillHandler(IAppDbContext db, ICurrentUser user
         if (lines.Count == 0)
             throw new BusinessRuleException("Linked PO has no lines.");
 
-        var expected = lines.Sum(l => Math.Round(l.ReceivedQuantity * l.UnitCost, 4));
+        // Each delivery has its own bill, so the others' share comes off first.
+        var otherBills = (await db.Set<SupplierBill>().AsNoTracking()
+                .Where(b => b.PurchaseOrderId == poId && b.Id != bill.Id && b.Status != SupplierBillStatus.Cancelled)
+                .Select(b => b.ExpectedAmount ?? b.Amount).ToListAsync(ct)).Sum();
+        var expected = lines.Sum(l => Math.Round(l.ReceivedQuantity * l.UnitCost, 4)) - otherBills;
         bill.RecordMatch(expected, request.Tolerance, userId, request.OverrideReason);
         await db.SaveChangesAsync(ct);
         return bill.MatchStatus;
@@ -97,14 +101,20 @@ public sealed class UpdateSupplierBillValidator : AbstractValidator<UpdateSuppli
     }
 }
 
-public sealed class UpdateSupplierBillHandler(IAppDbContext db) : IRequestHandler<UpdateSupplierBillCommand>
+public sealed class UpdateSupplierBillHandler(IAppDbContext db, ILedgerPoster ledger) : IRequestHandler<UpdateSupplierBillCommand>
 {
     public async Task Handle(UpdateSupplierBillCommand request, CancellationToken ct)
     {
         var bill = await db.Set<SupplierBill>().FirstOrDefaultAsync(b => b.Id == request.Id, ct)
             ?? throw new NotFoundException("SupplierBill", request.Id);
-        bill.UpdateBillDetails(request.Amount, request.SupplierBillReference,
-            request.BillDate, request.DueDate, request.Notes);
+        var difference = request.Amount - bill.Amount;
+        try
+        {
+            bill.UpdateBillDetails(request.Amount, request.SupplierBillReference,
+                request.BillDate, request.DueDate, request.Notes);
+        }
+        catch (InvalidOperationException ex) { throw new BusinessRuleException(ex.Message); }
         await db.SaveChangesAsync(ct);
+        await ledger.PostSupplierBillDifferenceAsync(bill.TenantId, bill.Id, difference, bill.Currency, ct);
     }
 }

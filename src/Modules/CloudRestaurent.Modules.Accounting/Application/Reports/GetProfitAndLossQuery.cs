@@ -14,7 +14,11 @@ public sealed record ProfitAndLossDto(
     decimal TotalRevenue,
     IReadOnlyList<PnlAccountRow> ExpenseAccounts,
     decimal TotalExpense,
-    decimal NetIncome);
+    decimal NetIncome,
+    /// <summary>What the goods sold cost (account 5000); also one of the expense rows.</summary>
+    decimal CostOfGoodsSold = 0m,
+    /// <summary>Revenue less the cost of what was sold, before running expenses.</summary>
+    decimal GrossProfit = 0m);
 
 /// <summary>
 /// Profit &amp; Loss derived from the GL: Revenue accounts (credit-natured)
@@ -70,10 +74,12 @@ public sealed class GetProfitAndLossHandler(IAppDbContext db)
         var totalRev = revenue.Sum(r => r.Amount);
         var totalExp = expense.Sum(e => e.Amount);
 
+        var cogs = expense.Where(e => e.Code == "5000").Sum(e => e.Amount);
+
         return new ProfitAndLossDto(
             request.From, request.To,
             revenue, totalRev,
             expense, totalExp,
-            totalRev - totalExp);
+            totalRev - totalExp, cogs, totalRev - cogs);
     }
 }

@@ -49,7 +49,14 @@ public sealed record CashRegisterShiftDto(
     decimal CashOutTotal,
     IReadOnlyList<CashRegisterShiftMovementDto> Movements,
     /// <summary>The shift's cash sales split by dine-in / takeaway / delivery.</summary>
-    IReadOnlyList<ShiftOrderTypeRow>? SalesByOrderType = null);
+    IReadOnlyList<ShiftOrderTypeRow>? SalesByOrderType = null,
+    /// <summary>
+    /// Card, bank and wallet money this cashier took in the shift, less refunds by the same
+    /// method. Not in the drawer; for checking against the card machine's own slip.
+    /// </summary>
+    IReadOnlyList<ShiftMethodRow>? NonCashTakings = null);
+
+public sealed record ShiftMethodRow(PaymentMethod Method, string MethodName, int PaymentCount, decimal Taken, decimal Refunded);
 
 public sealed record ShiftOrderTypeRow(OrderType Type, string TypeName, int OrderCount, decimal Amount);
 

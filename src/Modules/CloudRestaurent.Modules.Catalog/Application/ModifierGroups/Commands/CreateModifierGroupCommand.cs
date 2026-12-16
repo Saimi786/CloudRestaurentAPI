@@ -50,7 +50,7 @@ public sealed class CreateModifierGroupHandler(IAppDbContext db, ITenantContext 
             throw new ConflictException($"A modifier group named '{request.Name}' already exists.");
 
         var groupId = Guid.NewGuid();
-        var modifiers = ModifierValidator.ValidateAndBuild(groupId, request.Modifiers);
+        var modifiers = await ModifierValidator.ValidateAndBuildAsync(db, groupId, request.Modifiers, ct);
 
         var group = new ModifierGroup(groupId, tenantId, request.Name.Trim(),
             request.IsRequired, request.MinSelect, request.MaxSelect);

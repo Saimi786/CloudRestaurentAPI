@@ -24,6 +24,13 @@ public sealed class IdentityService(UserManager<AppUser> userManager, AppDbConte
             roles.ToList(), branchIds, user.MaxDiscountPercent);
     }
 
+    public async Task<bool> IsUserActiveAsync(Guid userId, CancellationToken ct)
+    {
+        var user = await db.Set<AppUser>().AsNoTracking().IgnoreQueryFilters()
+            .Where(u => u.Id == userId).Select(u => new { u.IsActive, u.TenantId }).FirstOrDefaultAsync(ct);
+        return user is { IsActive: true } && await IsTenantActiveAsync(user.TenantId, ct);
+    }
+
     public Task<bool> IsTenantActiveAsync(Guid tenantId, CancellationToken ct) =>
         db.Set<CloudRestaurent.Domain.Tenants.Tenant>().AsNoTracking().IgnoreQueryFilters()
             .AnyAsync(t => t.Id == tenantId && t.IsActive, ct);

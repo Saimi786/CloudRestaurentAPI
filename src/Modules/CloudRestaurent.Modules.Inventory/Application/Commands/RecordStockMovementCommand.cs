@@ -35,7 +35,8 @@ public sealed class RecordStockMovementValidator : AbstractValidator<RecordStock
     }
 }
 
-public sealed class RecordStockMovementHandler(IAppDbContext db, ITenantContext tenantContext, ICurrentUser currentUser)
+public sealed class RecordStockMovementHandler(
+    IAppDbContext db, ITenantContext tenantContext, ICurrentUser currentUser, ILedgerPoster ledger)
     : IRequestHandler<RecordStockMovementCommand, StockMovementDto>
 {
     public async Task<StockMovementDto> Handle(RecordStockMovementCommand request, CancellationToken ct)
@@ -98,6 +99,7 @@ public sealed class RecordStockMovementHandler(IAppDbContext db, ITenantContext 
         db.Set<StockMovement>().Add(movement);
 
         await db.SaveChangesAsync(ct);
+        await ledger.PostStockAdjustmentAsync(tenantId, movement.Id, ct);
 
         return new StockMovementDto(
             movement.Id, movement.BranchId, branch.Name,

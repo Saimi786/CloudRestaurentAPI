@@ -59,4 +59,24 @@ public interface ILedgerPoster
     /// existed are picked up too. Idempotent per customer.
     /// </summary>
     Task PostCustomerOpeningBalancesAsync(Guid tenantId, CancellationToken ct);
+
+    /// <summary>
+    /// The supplier side of the same thing: what we already owed each supplier, and any part
+    /// of a supplier payment that settled that rather than a bill. Covers everything not
+    /// posted yet; idempotent.
+    /// </summary>
+    Task PostSupplierOpeningBalancesAsync(Guid tenantId, CancellationToken ct);
+
+    /// <summary>
+    /// Stock written off, counted up or counted down by hand, valued at the product's cost.
+    /// Losses are an expense; stock put in for the first time is the owner's.
+    /// </summary>
+    Task PostStockAdjustmentAsync(Guid tenantId, Guid stockMovementId, CancellationToken ct);
+
+    /// <summary>
+    /// The supplier's invoice differs from what the goods were received at, by
+    /// <paramref name="difference"/> (positive: they charged more).
+    /// </summary>
+    Task PostSupplierBillDifferenceAsync(
+        Guid tenantId, Guid billId, decimal difference, string currency, CancellationToken ct);
 }

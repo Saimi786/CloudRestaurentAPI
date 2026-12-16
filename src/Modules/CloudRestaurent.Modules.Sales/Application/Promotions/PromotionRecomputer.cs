@@ -1,4 +1,5 @@
 using CloudRestaurent.Application.Common.Abstractions;
+using CloudRestaurent.Modules.Contacts.Domain;
 using CloudRestaurent.Modules.Pricing.Domain;
 using CloudRestaurent.Modules.Sales.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +9,8 @@ namespace CloudRestaurent.Modules.Sales.Application.Promotions;
 /// <summary>
 /// Cart-time evaluator for Mix &amp; Match groups. Walks each active group, checks
 /// date / day / time windows, and computes a discount per group based on its type.
-/// Each group is evaluated independently — additive, not "best of."
+/// The discount of the customer's own group (Silver, Staff, ...) is applied last, to what
+/// is left after those. Each group is evaluated independently — additive, not "best of."
 /// Lives in Sales because evaluating needs both <see cref="OrderLine"/> (Sales) and
 /// <see cref="MixMatchGroup"/> (Pricing); Sales already depends on Pricing.
 /// </summary>
@@ -35,12 +37,6 @@ public sealed class PromotionRecomputer(IAppDbContext db)
             .Where(g => g.IsActive)
             .ToListAsync(ct);
         var inWindow = groups.Where(g => GroupAppliesAt(g, now)).ToList();
-        if (inWindow.Count == 0)
-        {
-            order.SetPromotionDiscount(0);
-            return 0;
-        }
-
         var groupIds = inWindow.Select(g => g.Id).ToList();
         var memberships = await db.Set<MixMatchProduct>().AsNoTracking()
             .Where(p => groupIds.Contains(p.MixMatchGroupId))
@@ -103,6 +99,25 @@ public sealed class PromotionRecomputer(IAppDbContext db)
             db.Set<OrderPromotion>().Add(new OrderPromotion(
                 Guid.NewGuid(), order.Id, grp.Id, grp.Name, description, discount));
             totalDiscount += discount;
+        }
+
+        if (order.CustomerId is { } customerId)
+        {
+            var tier = await (
+                from c in db.Set<Customer>().AsNoTracking()
+                join g in db.Set<CustomerGroup>().AsNoTracking() on c.CustomerGroupId equals g.Id
+                where c.Id == customerId && g.IsActive && g.DiscountPercent > 0
+                select new { g.Id, g.Name, g.DiscountPercent }).FirstOrDefaultAsync(ct);
+            if (tier is not null)
+            {
+                var off = Math.Round(Math.Max(0m, lines.Sum(l => l.LineSubtotal) - totalDiscount) * tier.DiscountPercent / 100m, 2);
+                if (off > 0)
+                {
+                    db.Set<OrderPromotion>().Add(new OrderPromotion(
+                        Guid.NewGuid(), order.Id, tier.Id, tier.Name, $"{tier.DiscountPercent:0.##}% customer discount", off));
+                    totalDiscount += off;
+                }
+            }
         }
 
         order.SetPromotionDiscount(totalDiscount);

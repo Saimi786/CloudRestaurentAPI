@@ -56,7 +56,7 @@ public sealed class ConvertQuotationHandler(IAppDbContext db, ICurrentUser curre
         {
             var known = order.Lines.Select(l => l.Id).ToHashSet();
             order = await sender.Send(new AddOrderLineCommand(
-                order.Id, line.ProductId, line.Quantity, line.Notes, []), ct);
+                order.Id, line.ProductId, line.Quantity, line.Notes, [], AlreadyAgreed: true), ct);
 
             var added = order.Lines.First(l => !known.Contains(l.Id));
             if (added.UnitPriceAmount != line.UnitPrice)

@@ -5,6 +5,9 @@ public interface IIdentityService
     Task<AuthenticatedUser?> ValidateCredentialsAsync(string email, string password, CancellationToken ct);
 
     /// <summary>False once the platform has suspended the business; its people may then neither sign in nor renew.</summary>
+    /// <summary>The account and its business are both still switched on.</summary>
+    Task<bool> IsUserActiveAsync(Guid userId, CancellationToken ct);
+
     Task<bool> IsTenantActiveAsync(Guid tenantId, CancellationToken ct);
 
     Task<IReadOnlyList<UserSummary>> ListUsersAsync(Guid tenantId, bool includeInactive, CancellationToken ct);

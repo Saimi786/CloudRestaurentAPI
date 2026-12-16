@@ -62,6 +62,7 @@ public sealed class OrderLineConfiguration : IEntityTypeConfiguration<OrderLine>
         builder.Property(l => l.TaxRatePercentage).HasPrecision(5, 2);
         builder.Property(l => l.TaxAmount).HasPrecision(18, 4);
         builder.Property(l => l.LineGrandTotal).HasPrecision(18, 4);
+        builder.Property(l => l.CostAmount).HasPrecision(18, 4);
 
         builder.HasIndex(l => l.OrderId);
         builder.HasIndex(l => l.ProductId);
@@ -88,6 +89,7 @@ public sealed class OrderLineModifierConfiguration : IEntityTypeConfiguration<Or
         builder.HasKey(m => m.Id);
 
         builder.Property(m => m.Name).HasMaxLength(150).IsRequired();
+        builder.Property(m => m.IngredientQuantity).HasPrecision(18, 6);
         builder.HasIndex(m => m.OrderLineId);
 
         builder.ComplexProperty(m => m.PriceAdjustment, money =>
@@ -109,6 +111,7 @@ public sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.Property(p => p.Reference).HasMaxLength(100);
 
         builder.HasIndex(p => p.OrderId);
+        builder.HasIndex(p => p.CashRegisterShiftId);
 
         builder.ComplexProperty(p => p.Amount, money =>
         {

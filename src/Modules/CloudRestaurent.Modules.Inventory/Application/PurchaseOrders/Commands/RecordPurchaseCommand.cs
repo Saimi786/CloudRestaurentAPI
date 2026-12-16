@@ -124,8 +124,8 @@ public sealed class RecordPurchaseHandler(IMediator mediator, IAppDbContext db)
 
     /// <summary>
     /// Push any new shelf prices onto the products. Goes through the existing repricing
-    /// command so the write takes one path whatever set it off, and the cost just keyed
-    /// in rides along as the product's new cost price.
+    /// command so the write takes one path whatever set it off. Cost is not touched here:
+    /// receiving the goods has already averaged it in.
     /// </summary>
     private static async Task ApplyNewSellingPricesAsync(
         IMediator mediator, IReadOnlyList<PurchaseOrderLineInput> lines, CancellationToken ct)
@@ -134,7 +134,7 @@ public sealed class RecordPurchaseHandler(IMediator mediator, IAppDbContext db)
         {
             if (line.NewSellingPrice is not { } price || price <= 0) continue;
             await mediator.Send(new CloudRestaurent.Modules.Catalog.Application.Products.Commands
-                .SetProductPriceCommand(line.ProductId, price, line.UnitCost), ct);
+                .SetProductPriceCommand(line.ProductId, price, null), ct);
         }
     }
 }

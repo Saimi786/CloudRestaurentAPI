@@ -104,6 +104,25 @@ public sealed class GetShiftByIdHandler(
                     g.Select(x => x.Id).Distinct().Count(), g.Sum(x => x.Amount)))
                 .ToList();
 
+        // A voided order's payment was handed back, so it isn't takings.
+        var taken = await (
+            from p in db.Set<Payment>().AsNoTracking()
+            join o in db.Set<Order>().AsNoTracking() on p.OrderId equals o.Id
+            where p.CashRegisterShiftId == s.Id && p.Method != PaymentMethod.Cash && o.Status != OrderStatus.Voided
+            select new { p.Method, Amount = p.Amount.Amount }).ToListAsync(ct);
+        var from = new DateTimeOffset(DateTime.SpecifyKind(s.OpenedAt, DateTimeKind.Utc));
+        var to = s.ClosedAt is { } closed ? new DateTimeOffset(DateTime.SpecifyKind(closed, DateTimeKind.Utc)) : DateTimeOffset.MaxValue;
+        var refunded = await db.Set<Refund>().AsNoTracking()
+            .Where(r => r.RefundedByUserId == s.OpenedByUserId && r.BranchId == s.BranchId
+                     && r.Method != PaymentMethod.Cash && r.RefundedAt >= from && r.RefundedAt <= to)
+            .Select(r => new { r.Method, Amount = r.Amount - r.AccountAmount }).ToListAsync(ct);
+        var nonCash = taken.Select(x => x.Method).Concat(refunded.Select(x => x.Method)).Distinct().Order()
+            .Select(m => new ShiftMethodRow(m, m.ToString(),
+                taken.Count(x => x.Method == m),
+                taken.Where(x => x.Method == m).Sum(x => x.Amount),
+                refunded.Where(x => x.Method == m).Sum(x => x.Amount)))
+            .ToList();
+
         return new CashRegisterShiftDto(
             s.Id, s.CashRegisterId, register.Code, register.Name,
             s.BranchId, branch?.Name ?? "—",
@@ -119,6 +138,6 @@ public sealed class GetShiftByIdHandler(
             Total(ShiftMovementType.PaidOut),
             Total(ShiftMovementType.CashIn),
             Total(ShiftMovementType.CashOut),
-            movements, byType);
+            movements, byType, nonCash);
     }
 }

@@ -99,7 +99,7 @@ public sealed class SyncOfflineSaleHandler(IAppDbContext db, ICurrentUser curren
             : $"Offline sale, rung up {sold}. {request.Notes.Trim()}";
 
         var dto = await sender.Send(new OpenOrderCommand(
-            request.BranchId, request.TableId, request.CustomerId, request.Type, note), ct);
+            request.BranchId, request.TableId, request.CustomerId, request.Type, note, ShareTable: true), ct);
 
         var order = await db.Set<Order>().FirstAsync(o => o.Id == dto.Id, ct);
         order.SetClientReference(reference);
@@ -109,7 +109,7 @@ public sealed class SyncOfflineSaleHandler(IAppDbContext db, ICurrentUser curren
         {
             var known = dto.Lines.Select(l => l.Id).ToHashSet();
             dto = await sender.Send(new AddOrderLineCommand(
-                dto.Id, line.ProductId, line.Quantity, line.Notes, line.ModifierIds ?? []), ct);
+                dto.Id, line.ProductId, line.Quantity, line.Notes, line.ModifierIds ?? [], AlreadyAgreed: true), ct);
 
             var added = dto.Lines.First(l => !known.Contains(l.Id));
             if (added.UnitPriceAmount != line.UnitPrice)

@@ -71,7 +71,9 @@ public sealed class CreatePurchaseOrderHandler(
 
         // Number: PO-NNNNN per tenant. Count existing rows + 1.
         var seq = await db.Set<PurchaseOrder>().CountAsync(ct) + 1;
-        var number = $"PO-{seq:D5}";
+        var prefix = await db.Set<CloudRestaurent.Domain.Tenants.BusinessSettings>().AsNoTracking()
+            .Select(s => s.PurchasePrefix).FirstOrDefaultAsync(ct);
+        var number = $"{(string.IsNullOrWhiteSpace(prefix) ? "PO" : prefix.Trim())}-{seq:D5}";
 
         var poId = Guid.NewGuid();
         var po = new PurchaseOrder(
@@ -108,7 +110,8 @@ public sealed class SendPurchaseOrderHandler(IAppDbContext db) : IRequestHandler
         var po = await db.Set<PurchaseOrder>().Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Id == request.Id, ct)
             ?? throw new NotFoundException("PurchaseOrder", request.Id);
-        po.Send();
+        try { po.Send(); }
+        catch (InvalidOperationException ex) { throw new BusinessRuleException(ex.Message); }
         await db.SaveChangesAsync(ct);
     }
 }
@@ -119,7 +122,8 @@ public sealed class CancelPurchaseOrderHandler(IAppDbContext db) : IRequestHandl
     {
         var po = await db.Set<PurchaseOrder>().FirstOrDefaultAsync(p => p.Id == request.Id, ct)
             ?? throw new NotFoundException("PurchaseOrder", request.Id);
-        po.Cancel();
+        try { po.Cancel(); }
+        catch (InvalidOperationException ex) { throw new BusinessRuleException(ex.Message); }
         await db.SaveChangesAsync(ct);
     }
 }

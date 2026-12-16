@@ -19,7 +19,13 @@ public sealed record AddOrderLineCommand(
     Guid ProductId,
     decimal Quantity,
     string? Notes,
-    IReadOnlyList<Guid> ModifierIds) : IRequest<OrderDto>;
+    IReadOnlyList<Guid> ModifierIds,
+    /// <summary>
+    /// For lines already agreed elsewhere: a sale rung up offline, an accepted online order,
+    /// a quotation. Those are not refused because the item has since been marked sold out or
+    /// its options changed.
+    /// </summary>
+    bool AlreadyAgreed = false) : IRequest<OrderDto>;
 
 public sealed class AddOrderLineValidator : AbstractValidator<AddOrderLineCommand>
 {
@@ -54,6 +60,9 @@ public sealed class AddOrderLineHandler(
         if (!product.IsActive)
             throw new BusinessRuleException($"Product '{product.Name}' is inactive.");
 
+        if (!product.IsAvailable && !request.AlreadyAgreed)
+            throw new BusinessRuleException($"\"{product.Name}\" is marked as sold out.");
+
         // A product restricted to certain outlets must not be sellable at the others —
         // hiding it on the till is presentation, this is the rule.
         if (!product.IsAvailableAtAllBranches)
@@ -64,10 +73,6 @@ public sealed class AddOrderLineHandler(
             if (!soldHere)
                 throw new BusinessRuleException($"\"{product.Name}\" isn't sold at this branch.");
         }
-
-        // Refuse the line when it would oversell a product whose owner switched
-        // "allow selling below zero" off. Everything else stays sellable at any level.
-        await stockCheck.EnsureCanSellAsync(order, product.Id, request.Quantity, ct);
 
         // Resolve price via the rule engine (branch, time and order-type aware)
         var resolved = await priceResolver.ResolveAsync(
@@ -86,6 +91,14 @@ public sealed class AddOrderLineHandler(
         var missing = modifierIds.Except(modifiers.Select(m => m.Id)).ToList();
         if (missing.Count > 0)
             throw new NotFoundException("Modifier", string.Join(", ", missing));
+        if (!request.AlreadyAgreed) await EnsureChoicesAllowedAsync(product, modifiers, ct);
+
+        // Refuse the line when it would oversell a product whose owner switched
+        // "allow selling below zero" off. Everything else stays sellable at any level.
+        await stockCheck.EnsureCanSellAsync(order, product.Id, request.Quantity, ct,
+            modifiers.Where(m => m.IngredientProductId is not null)
+                .Select(m => (m.IngredientProductId!.Value, m.IngredientQuantity!.Value * request.Quantity, m.IngredientUnitId!.Value))
+                .ToList());
 
         // Resolve the tax rate: non-taxable products → 0%; otherwise prefer the product's
         // explicit TaxRateId, then fall back to the tenant's default rate.
@@ -123,7 +136,8 @@ public sealed class AddOrderLineHandler(
 
         foreach (var m in modifiers)
             db.Set<OrderLineModifier>().Add(new OrderLineModifier(
-                Guid.NewGuid(), line.Id, m.Id, m.Name, m.PriceAdjustment));
+                Guid.NewGuid(), line.Id, m.Id, m.Name, m.PriceAdjustment,
+                m.IngredientProductId, m.IngredientQuantity, m.IngredientUnitId));
 
         await db.SaveChangesAsync(ct);
 
@@ -139,5 +153,29 @@ public sealed class AddOrderLineHandler(
         await db.SaveChangesAsync(ct);
 
         return await OrderDtoBuilder.BuildAsync(db, order, ct);
+    }
+
+    /// <summary>The same limits the till's picker applies, for callers that skip the picker.</summary>
+    private async Task EnsureChoicesAllowedAsync(Product product, List<Modifier> chosen, CancellationToken ct)
+    {
+        var groups = await (
+            from link in db.Set<ProductModifierGroup>().AsNoTracking()
+            join g in db.Set<ModifierGroup>().AsNoTracking() on link.ModifierGroupId equals g.Id
+            where link.ProductId == product.Id && g.IsActive
+            select g).ToListAsync(ct);
+
+        var stray = chosen.FirstOrDefault(m => groups.All(g => g.Id != m.ModifierGroupId));
+        if (stray is not null)
+            throw new BusinessRuleException($"\"{stray.Name}\" isn't an option for \"{product.Name}\".");
+
+        foreach (var g in groups)
+        {
+            var count = chosen.Count(m => m.ModifierGroupId == g.Id);
+            var least = Math.Max(g.MinSelect, g.IsRequired ? 1 : 0);
+            if (count < least)
+                throw new BusinessRuleException($"\"{product.Name}\" needs at least {least} from {g.Name}.");
+            if (count > g.MaxSelect)
+                throw new BusinessRuleException($"\"{product.Name}\" can have at most {g.MaxSelect} from {g.Name}.");
+        }
     }
 }

@@ -6,7 +6,10 @@ public sealed record ModifierDto(
     decimal PriceAdjustmentAmount,
     string PriceAdjustmentCurrency,
     int DisplayOrder,
-    bool IsDefault);
+    bool IsDefault,
+    Guid? IngredientProductId = null,
+    decimal? IngredientQuantity = null,
+    Guid? IngredientUnitId = null);
 
 public sealed record ModifierGroupDto(
     Guid Id,
@@ -31,4 +34,8 @@ public sealed record ModifierInput(
     decimal PriceAdjustmentAmount,
     string PriceAdjustmentCurrency,
     int DisplayOrder,
-    bool IsDefault);
+    bool IsDefault,
+    /// <summary>Stock this choice uses up; all three or none.</summary>
+    Guid? IngredientProductId = null,
+    decimal? IngredientQuantity = null,
+    Guid? IngredientUnitId = null);

@@ -147,6 +147,7 @@ public sealed class ImportContactsHandler(
         {
             await db.SaveChangesAsync(ct);
             await ledger.PostCustomerOpeningBalancesAsync(tenantId, ct);
+            await ledger.PostSupplierOpeningBalancesAsync(tenantId, ct);
         }
 
         return new ImportResultDto(

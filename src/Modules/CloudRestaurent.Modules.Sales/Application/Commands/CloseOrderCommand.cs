@@ -187,16 +187,15 @@ public sealed class CloseOrderHandler(
     private static async Task DeductRecipeStockAsync(
         IAppDbContext db, Guid tenantId, Order order, CancellationToken ct)
     {
-        var rawLines = await db.Set<OrderLine>().AsNoTracking()
-            .Where(l => l.OrderId == order.Id)
-            .Select(l => new { l.ProductId, l.Quantity })
-            .ToListAsync(ct);
+        var rawLines = await db.Set<OrderLine>().Where(l => l.OrderId == order.Id).ToListAsync(ct);
+        // What each line's stock cost, gathered as it is taken off the shelf.
+        var costByLine = new Dictionary<Guid, decimal>();
 
         // Expand combo lines into their component products. A combo's BasePrice already
         // covered the bundle, but the components are what actually leave the kitchen — so
         // they're what should deduct stock. Non-combo lines pass through unchanged.
         var (lines, comboComponentIds) = await ExpandCombosAsync(
-            db, rawLines.Select(l => (l.ProductId, l.Quantity)).ToList(), ct);
+            db, rawLines.Select(l => (l.Id, l.ProductId, l.Quantity)).ToList(), ct);
 
         var productIds = lines.Select(l => l.ProductId).Distinct().ToList();
         var recipes = await db.Set<Recipe>().AsNoTracking()
@@ -223,6 +222,33 @@ public sealed class CloseOrderHandler(
         var unitsById = await db.Set<Unit>().AsNoTracking()
             .Where(u => allUnitIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, ct);
+
+        // Choices that use stock of their own: extra cheese, no cheese.
+        var lineIds = rawLines.Select(l => l.Id).ToList();
+        var choices = await db.Set<OrderLineModifier>().AsNoTracking()
+            .Where(m => lineIds.Contains(m.OrderLineId) && m.IngredientProductId != null)
+            .ToListAsync(ct);
+        var choiceProductIds = choices.Select(c => c.IngredientProductId!.Value).Distinct().ToList();
+        var choiceProducts = await db.Set<Product>().AsNoTracking()
+            .Where(p => choiceProductIds.Contains(p.Id) && p.IsStockTracked).ToDictionaryAsync(p => p.Id, ct);
+        var choiceUnitIds = choices.Select(c => c.IngredientUnitId!.Value)
+            .Concat(choiceProducts.Values.Select(p => p.UnitId)).Distinct().ToList();
+        var choiceUnits = await db.Set<Unit>().AsNoTracking()
+            .Where(u => choiceUnitIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, ct);
+
+        // Cost per product unit. An ingredient with no cost yet falls back to its list price,
+        // as recipe costing does; something sold as it is doesn't, or it would show no profit.
+        var costedIds = productIds.Concat(ingredientProductIds).Concat(choiceProductIds).Distinct().ToList();
+        var prices = await db.Set<Product>().AsNoTracking()
+            .Where(p => costedIds.Contains(p.Id))
+            .Select(p => new { p.Id, Cost = EF.Property<decimal?>(p, "CostPriceAmount"), List = p.BasePrice.Amount })
+            .ToDictionaryAsync(p => p.Id, ct);
+        void AddCost(Guid lineId, Guid productId, decimal quantity, bool ingredient)
+        {
+            if (!prices.TryGetValue(productId, out var price)) return;
+            var unitCost = price.Cost ?? (ingredient ? price.List : 0m);
+            costByLine[lineId] = costByLine.GetValueOrDefault(lineId) + quantity * unitCost;
+        }
 
         // One StockBalance instance per product for the whole order. A row created here
         // isn't visible to a later query until SaveChanges, so two lines consuming the
@@ -264,6 +290,7 @@ public sealed class CloseOrderHandler(
                 var totalDelta = -line.Quantity;
                 var balance = await BalanceForAsync(product.Id);
                 balance.Apply(totalDelta, DateTimeOffset.UtcNow);
+                AddCost(line.LineId, product.Id, line.Quantity, ingredient: false);
 
                 db.Set<StockMovement>().Add(new StockMovement(
                     Guid.NewGuid(), tenantId, order.BranchId, product.Id, product.UnitId,
@@ -303,6 +330,7 @@ public sealed class CloseOrderHandler(
 
                 var balance = await BalanceForAsync(product.Id);
                 balance.Apply(totalDelta, DateTimeOffset.UtcNow);
+                AddCost(line.LineId, product.Id, -totalDelta, ingredient: true);
 
                 db.Set<StockMovement>().Add(new StockMovement(
                     Guid.NewGuid(), tenantId, order.BranchId, product.Id, ingred.UnitId,
@@ -313,6 +341,29 @@ public sealed class CloseOrderHandler(
                     contactId: order.CustomerId));
             }
         }
+
+        foreach (var choice in choices)
+        {
+            if (!choiceProducts.TryGetValue(choice.IngredientProductId!.Value, out var product)) continue;
+            if (!choiceUnits.TryGetValue(choice.IngredientUnitId!.Value, out var from)) continue;
+            if (!choiceUnits.TryGetValue(product.UnitId, out var to)) continue;
+
+            var sold = rawLines.First(l => l.Id == choice.OrderLineId).Quantity;
+            var entered = choice.IngredientQuantity!.Value * sold;
+            var used = entered * from.ConversionFactor / to.ConversionFactor;
+
+            (await BalanceForAsync(product.Id)).Apply(-used, DateTimeOffset.UtcNow);
+            AddCost(choice.OrderLineId, product.Id, used, ingredient: true);
+            db.Set<StockMovement>().Add(new StockMovement(
+                Guid.NewGuid(), tenantId, order.BranchId, product.Id, from.Id,
+                StockMovementType.Sale, -entered, -used,
+                reference: $"ORDER-{order.Id:N}"[..14],
+                notes: $"Option on sold item: {choice.Name}",
+                occurredAt: DateTimeOffset.UtcNow,
+                contactId: order.CustomerId));
+        }
+
+        foreach (var line in rawLines) line.SetCost(costByLine.GetValueOrDefault(line.Id));
     }
 
     /// <summary>
@@ -323,10 +374,10 @@ public sealed class CloseOrderHandler(
     /// arrived via combo-expansion — caller uses that set for the fallback stock pass
     /// (components without recipes still need to deduct, unlike normal menu items).
     /// </summary>
-    private static async Task<(List<(Guid ProductId, decimal Quantity)> Lines, HashSet<Guid> ComboComponentIds)>
+    private static async Task<(List<(Guid LineId, Guid ProductId, decimal Quantity)> Lines, HashSet<Guid> ComboComponentIds)>
         ExpandCombosAsync(
             IAppDbContext db,
-            List<(Guid ProductId, decimal Quantity)> rawLines,
+            List<(Guid LineId, Guid ProductId, decimal Quantity)> rawLines,
             CancellationToken ct)
     {
         var productIds = rawLines.Select(l => l.ProductId).Distinct().ToList();
@@ -344,21 +395,21 @@ public sealed class CloseOrderHandler(
             .GroupBy(c => c.ParentProductId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var expanded = new List<(Guid ProductId, decimal Quantity)>(rawLines.Count);
+        var expanded = new List<(Guid LineId, Guid ProductId, decimal Quantity)>(rawLines.Count);
         var componentIds = new HashSet<Guid>();
-        foreach (var (productId, quantity) in rawLines)
+        foreach (var (lineId, productId, quantity) in rawLines)
         {
             if (byParent.TryGetValue(productId, out var parts))
             {
                 foreach (var c in parts)
                 {
-                    expanded.Add((c.ComponentProductId, c.Quantity * quantity));
+                    expanded.Add((lineId, c.ComponentProductId, c.Quantity * quantity));
                     componentIds.Add(c.ComponentProductId);
                 }
             }
             else
             {
-                expanded.Add((productId, quantity));
+                expanded.Add((lineId, productId, quantity));
             }
         }
         return (expanded, componentIds);

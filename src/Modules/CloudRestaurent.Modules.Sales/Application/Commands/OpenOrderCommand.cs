@@ -18,7 +18,12 @@ public sealed record OpenOrderCommand(
     Guid? TableId,
     Guid? CustomerId,
     OrderType Type,
-    string? Notes) : IRequest<OrderDto>;
+    string? Notes,
+    /// <summary>
+    /// Open a second ticket on a table that already has one — two parties sharing, or a split
+    /// bill. Without it the request is refused with a 409, since it is nearly always a mistake.
+    /// </summary>
+    bool ShareTable = false) : IRequest<OrderDto>;
 
 public sealed class OpenOrderValidator : AbstractValidator<OpenOrderCommand>
 {
@@ -68,6 +73,14 @@ public sealed class OpenOrderHandler(
                 throw new BusinessRuleException("Table does not belong to the selected branch.");
             if (table.Status == TableStatus.OutOfService)
                 throw new BusinessRuleException("Cannot seat guests at an out-of-service table.");
+            if (!request.ShareTable)
+            {
+                var openNumber = await db.Set<Order>().AsNoTracking()
+                    .Where(o => o.TableId == tableId && o.Status == OrderStatus.Open)
+                    .Select(o => o.OrderNumber ?? "an order").FirstOrDefaultAsync(ct);
+                if (openNumber is not null)
+                    throw new ConflictException($"Table {table.Code} already has {openNumber} open.");
+            }
             table.SetStatus(TableStatus.Occupied);
         }
 
@@ -89,8 +102,10 @@ public sealed class OpenOrderHandler(
         var branchTag = string.IsNullOrWhiteSpace(branch.Code)
             ? branch.Id.ToString("N")[..4].ToUpperInvariant()
             : branch.Code.Trim().ToUpperInvariant();
+        var prefix = await db.Set<BusinessSettings>().AsNoTracking().Select(s => s.SalesPrefix).FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(prefix)) prefix = "SAL";
         var orderNumber = await referenceCounters.NextAsync(
-            tenantId, branch.Id, "Sale", $"SAL-{branchTag}", ct);
+            tenantId, branch.Id, "Sale", $"{prefix.Trim()}-{branchTag}", ct);
         order.SetOrderNumber(orderNumber);
 
         // A waiter opening a ticket is the one serving it. Anyone else ringing up a sale

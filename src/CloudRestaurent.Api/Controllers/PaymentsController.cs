@@ -30,6 +30,12 @@ public sealed class SupplierPaymentsController(IMediator mediator) : ControllerB
         Guid supplierId, CancellationToken ct) =>
         Ok(await mediator.Send(new GetSupplierPayableQuery(supplierId), ct));
 
+    /// <summary>One supplier's account: every bill, payment and return with a running balance.</summary>
+    [HttpGet("statement/{supplierId:guid}")]
+    public async Task<ActionResult<SupplierStatementDto>> Statement(
+        Guid supplierId, CancellationToken ct) =>
+        Ok(await mediator.Send(new GetSupplierStatementQuery(supplierId), ct));
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ContactPaymentDto>>> History(
         [FromQuery] Guid? contactId, [FromQuery] int take = 100, CancellationToken ct = default) =>

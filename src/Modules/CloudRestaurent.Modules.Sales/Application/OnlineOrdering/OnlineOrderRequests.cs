@@ -102,13 +102,13 @@ public sealed class AcceptOnlineOrderHandler(
             var note = string.IsNullOrEmpty(entity.Notes) ? $"Online order — {who}" : $"Online order — {who}. {entity.Notes}";
             var order = await sender.Send(new OpenOrderCommand(
                 entity.BranchId, entity.TableId, null, entity.Type,
-                note.Length > 500 ? note[..500] : note), ct);
+                note.Length > 500 ? note[..500] : note, ShareTable: true), ct);
             orderId = order.Id;
             orderNumber = order.OrderNumber;
         }
 
         foreach (var line in lines)
-            await sender.Send(new AddOrderLineCommand(orderId.Value, line.ProductId, line.Quantity, line.Notes, []), ct);
+            await sender.Send(new AddOrderLineCommand(orderId.Value, line.ProductId, line.Quantity, line.Notes, [], AlreadyAgreed: true), ct);
 
         if (entity.Type == OrderType.Delivery && !string.IsNullOrEmpty(entity.Address))
             await sender.Send(new SetOrderDeliveryCommand(

@@ -21,6 +21,14 @@ public class OrderLine : Entity<Guid>
     public decimal TaxAmount { get; private set; }
     public decimal LineGrandTotal { get; private set; }
 
+    /// <summary>
+    /// What the stock behind this whole line cost us, at the prices on the day it was sold.
+    /// Set when the order closes; zero while open or when no cost is known.
+    /// </summary>
+    public decimal CostAmount { get; private set; }
+
+    public void SetCost(decimal cost) => CostAmount = Math.Max(0m, Math.Round(cost, 4));
+
     private readonly List<OrderLineModifier> _modifiers = new();
     public IReadOnlyCollection<OrderLineModifier> Modifiers => _modifiers;
 

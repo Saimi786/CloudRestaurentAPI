@@ -49,18 +49,21 @@ public sealed class UpdateModifierGroupHandler(IAppDbContext db)
         if (await db.Set<ModifierGroup>().AnyAsync(g => g.Id != request.Id && g.Name == request.Name, ct))
             throw new ConflictException($"A modifier group named '{request.Name}' already exists.");
 
+        // Checked before anything is deleted: a refused edit must leave the group as it was.
+        var newModifiers = await ModifierValidator.ValidateAndBuildAsync(db, group.Id, request.Modifiers, ct);
+        await using var tx = await db.BeginTransactionAsync(ct);
+
         // Wipe old modifier rows directly in SQL — bypasses change tracker, avoids the
         // AutoInclude-vs-RemoveRange concurrency issue we hit on Recipes.
         await db.Set<Modifier>()
             .Where(m => m.ModifierGroupId == group.Id)
             .ExecuteDeleteAsync(ct);
 
-        var newModifiers = ModifierValidator.ValidateAndBuild(group.Id, request.Modifiers);
-
         group.Update(request.Name.Trim(), request.IsRequired, request.MinSelect, request.MaxSelect);
         db.Set<Modifier>().AddRange(newModifiers);
 
         await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
 
         return await GetModifierGroupByIdHandler.BuildDtoAsync(db, group, ct);
     }

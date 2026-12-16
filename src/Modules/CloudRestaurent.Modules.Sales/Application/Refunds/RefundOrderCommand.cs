@@ -1,5 +1,6 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
+using CloudRestaurent.Modules.Contacts.Domain;
 using CloudRestaurent.Modules.Inventory.Domain;
 using CloudRestaurent.Modules.Sales.Application.Commands;
 using CloudRestaurent.Modules.Sales.Domain;
@@ -78,10 +79,14 @@ public sealed class RefundOrderHandler(
             // Pull the canonical product unit for any line we restock — needed for StockMovement.
             var productIds = request.Lines.Select(rl =>
                 order.Lines.First(l => l.Id == rl.OrderLineId).ProductId).Distinct().ToList();
+            // A dish made to a recipe is never put back: its ingredients were used either way,
+            // and the dish itself was never counted as stock.
+            var madeToRecipe = await db.Set<CloudRestaurent.Modules.Catalog.Domain.Recipes.Recipe>().AsNoTracking()
+                .Where(r => r.IsActive && productIds.Contains(r.ProductId)).Select(r => r.ProductId).ToListAsync(ct);
             // Only stock-tracked products get a movement. Restocking an untracked item
             // invents a StockBalance for something the system never counted.
             var productUnits = await db.Set<CloudRestaurent.Modules.Catalog.Domain.Product>().AsNoTracking()
-                .Where(p => productIds.Contains(p.Id) && p.IsStockTracked)
+                .Where(p => productIds.Contains(p.Id) && p.IsStockTracked && !madeToRecipe.Contains(p.Id))
                 .Select(p => new { p.Id, p.UnitId })
                 .ToDictionaryAsync(p => p.Id, p => p.UnitId, ct);
 
@@ -104,9 +109,10 @@ public sealed class RefundOrderHandler(
                         : "Return qty must be > 0 and ≤ original line qty.");
                 returned[orderLine.Id] = before + rl.Quantity;
 
-                refund.AddLine(orderLine.Id, orderLine.ProductId, rl.Quantity, rl.Restock);
+                var restock = productUnits.TryGetValue(orderLine.ProductId, out var unitId) && rl.Restock;
+                refund.AddLine(orderLine.Id, orderLine.ProductId, rl.Quantity, restock);
 
-                if (rl.Restock && productUnits.TryGetValue(orderLine.ProductId, out var unitId))
+                if (restock)
                 {
                     var occurredAt = DateTimeOffset.UtcNow;
                     db.Set<StockMovement>().Add(new StockMovement(
@@ -130,6 +136,22 @@ public sealed class RefundOrderHandler(
         }
 
         db.Set<Refund>().Add(refund);
+
+        // Points follow the money: the share of the bill given back takes the same share of
+        // the points it earned, and returns the same share of the points spent on it.
+        if (order.CustomerId is { } memberId && order.GrandTotalAmount > 0
+            && (order.RewardPointsEarned > 0 || order.RewardPointsRedeemed > 0)
+            && await db.Set<Customer>().FirstOrDefaultAsync(c => c.Id == memberId, ct) is { } member)
+        {
+            // Worked out on the running total so several part-refunds add up exactly.
+            int Share(int points) =>
+                (int)Math.Round(points * Math.Min(1m, (alreadyRefunded + request.Amount) / order.GrandTotalAmount))
+                - (int)Math.Round(points * Math.Min(1m, alreadyRefunded / order.GrandTotalAmount));
+            if (Share(order.RewardPointsRedeemed) is > 0 and var back) member.ReverseRedemption(back);
+            // Already spent points can't be taken back; the balance stops at zero.
+            if (Math.Min(Share(order.RewardPointsEarned), member.TotalRewardPoints) is > 0 and var taken)
+                member.ApplyEarnedDelta(-taken);
+        }
 
         // Cash refund out of an open till → register-side Refund movement
         if (request.Method == PaymentMethod.Cash && refund.PaidOutAmount > 0)

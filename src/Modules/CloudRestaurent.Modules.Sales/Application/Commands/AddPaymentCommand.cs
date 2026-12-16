@@ -51,23 +51,24 @@ public sealed class AddPaymentHandler(IAppDbContext db, ICurrentUser user)
             throw new BusinessRuleException(
                 $"Only {owing:0.00} is owing on this order; a {request.Method} payment cannot be for more than that.");
 
+        var shift = user.UserId is not { } userId ? null : await db.Set<CashRegisterShift>()
+            .FirstOrDefaultAsync(s =>
+                s.Status == ShiftStatus.Open &&
+                s.OpenedByUserId == userId &&
+                s.BranchId == order.BranchId, ct);
+
         var paymentId = Guid.NewGuid();
         db.Set<Payment>().Add(new Payment(
             paymentId, order.Id, request.Method,
             new Money(request.Amount, order.Currency),
             string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim(),
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow, shift?.Id));
 
         // If this user has an open shift on a register at this branch, record a Sale movement
         // so the till's expected balance reflects the cash collected. Cash-only — card/wallet
         // don't touch the cash drawer.
-        if (request.Method == PaymentMethod.Cash && user.UserId is { } userId)
+        if (request.Method == PaymentMethod.Cash)
         {
-            var shift = await db.Set<CashRegisterShift>()
-                .FirstOrDefaultAsync(s =>
-                    s.Status == ShiftStatus.Open &&
-                    s.OpenedByUserId == userId &&
-                    s.BranchId == order.BranchId, ct);
             // The drawer keeps what was owed, not what was handed over: the rest left it
             // again as change.
             var kept = Math.Min(request.Amount, owing);

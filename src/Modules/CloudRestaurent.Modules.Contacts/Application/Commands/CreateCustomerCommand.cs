@@ -104,7 +104,10 @@ public sealed class CreateCustomerHandler(
 
         await db.SaveChangesAsync(ct);
         if (request.OpeningBalanceAmount > 0)
+        {
             await ledger.PostCustomerOpeningBalancesAsync(tenantId, ct);
+            await ledger.PostSupplierOpeningBalancesAsync(tenantId, ct);
+        }
 
         return CustomerDtoBuilder.Build(db, customer);
     }

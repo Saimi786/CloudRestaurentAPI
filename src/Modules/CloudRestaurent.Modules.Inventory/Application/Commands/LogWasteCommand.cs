@@ -41,7 +41,8 @@ public sealed class LogWasteValidator : AbstractValidator<LogWasteCommand>
     }
 }
 
-public sealed class LogWasteHandler(IAppDbContext db, ITenantContext tenant, ICurrentUser user)
+public sealed class LogWasteHandler(
+    IAppDbContext db, ITenantContext tenant, ICurrentUser user, ILedgerPoster ledger)
     : IRequestHandler<LogWasteCommand, WasteLogDto>
 {
     public async Task<WasteLogDto> Handle(LogWasteCommand request, CancellationToken ct)
@@ -97,6 +98,7 @@ public sealed class LogWasteHandler(IAppDbContext db, ITenantContext tenant, ICu
         db.Set<WasteLog>().Add(log);
 
         await db.SaveChangesAsync(ct);
+        await ledger.PostStockAdjustmentAsync(tenantId, movement.Id, ct);
 
         return new WasteLogDto(
             log.Id, log.BranchId, branch.Name,
