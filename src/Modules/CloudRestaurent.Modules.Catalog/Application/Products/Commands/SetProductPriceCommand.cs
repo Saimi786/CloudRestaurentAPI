@@ -20,7 +20,7 @@ namespace CloudRestaurent.Modules.Catalog.Application.Products.Commands;
 public sealed record SetProductPriceCommand(
     Guid Id,
     decimal BasePriceAmount,
-    decimal? CostPriceAmount) : IRequest<Unit>;
+    decimal? CostPriceAmount) : IRequest<Unit>, IExclusiveCommand;
 
 public sealed class SetProductPriceValidator : AbstractValidator<SetProductPriceCommand>
 {
@@ -33,7 +33,7 @@ public sealed class SetProductPriceValidator : AbstractValidator<SetProductPrice
     }
 }
 
-public sealed class SetProductPriceHandler(IAppDbContext db)
+public sealed class SetProductPriceHandler(IAppDbContext db, ILedgerPoster ledger)
     : IRequestHandler<SetProductPriceCommand, Unit>
 {
     public async Task<Unit> Handle(SetProductPriceCommand request, CancellationToken ct)
@@ -41,18 +41,23 @@ public sealed class SetProductPriceHandler(IAppDbContext db)
         var product = await db.Set<Product>().FirstOrDefaultAsync(p => p.Id == request.Id, ct)
             ?? throw new NotFoundException("Product", request.Id);
 
+        var entry = db.Entry(product);
+        decimal Cost() => Domain.StockCost.Of(
+            (decimal?)entry.Property("CostPriceAmount").CurrentValue, product.BasePrice.Amount, product.IsSold);
+        var oldCost = Cost();
+
         product.SetBasePrice(request.BasePriceAmount);
 
         if (request.CostPriceAmount is { } cost)
         {
             // CostPrice is Ignore()d on the entity — the real values are shadow columns.
             product.SetCostPrice(new Money(cost, product.BasePrice.Currency));
-            var entry = db.Entry(product);
             entry.Property("CostPriceAmount").CurrentValue = cost;
             entry.Property("CostPriceCurrency").CurrentValue = product.BasePrice.Currency;
         }
 
         await db.SaveChangesAsync(ct);
+        await ledger.PostCostChangeAsync(product.TenantId, product.Id, oldCost, Cost(), ct);
         return Unit.Value;
     }
 }

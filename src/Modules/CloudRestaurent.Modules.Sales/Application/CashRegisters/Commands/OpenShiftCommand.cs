@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Sales.Application.CashRegisters.Commands;
 
 public sealed record OpenShiftCommand(Guid CashRegisterId, decimal OpeningAmount, string Currency)
-    : IRequest<CashRegisterShiftDto>;
+    : IRequest<CashRegisterShiftDto>, IExclusiveCommand;
 
 public sealed class OpenShiftValidator : AbstractValidator<OpenShiftCommand>
 {

@@ -18,7 +18,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Quotations;
 /// apply, so the customer never pays more than quoted and may pay less.
 /// </summary>
 public sealed record ConvertQuotationCommand(Guid Id, OrderType Type = OrderType.Takeaway)
-    : IRequest<QuotationConversionDto>;
+    : IRequest<QuotationConversionDto>, IExclusiveCommand;
 
 public sealed class ConvertQuotationHandler(IAppDbContext db, ICurrentUser currentUser, ISender sender)
     : IRequestHandler<ConvertQuotationCommand, QuotationConversionDto>
@@ -76,7 +76,7 @@ public sealed class ConvertQuotationHandler(IAppDbContext db, ICurrentUser curre
     }
 }
 
-public sealed record CancelQuotationCommand(Guid Id) : IRequest<QuotationDto>;
+public sealed record CancelQuotationCommand(Guid Id) : IRequest<QuotationDto>, IExclusiveCommand;
 
 public sealed class CancelQuotationHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<CancelQuotationCommand, QuotationDto>

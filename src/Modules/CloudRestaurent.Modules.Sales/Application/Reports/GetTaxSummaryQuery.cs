@@ -16,7 +16,9 @@ public sealed record TaxSummaryDto(
     int OrderCount,
     decimal TotalTaxableSales,
     decimal TotalTaxCollected,
-    IReadOnlyList<TaxRateRow> ByRate);
+    IReadOnlyList<TaxRateRow> ByRate,
+    decimal RefundedTax = 0m,
+    decimal NetTax = 0m);
 
 /// <summary>
 /// Tax Report — groups closed-order line items by their snapshotted tax rate, so
@@ -27,7 +29,7 @@ public sealed record GetTaxSummaryQuery(
     DateTimeOffset From, DateTimeOffset To, Guid? BranchId)
     : IRequest<TaxSummaryDto>;
 
-public sealed class GetTaxSummaryHandler(IAppDbContext db)
+public sealed class GetTaxSummaryHandler(IAppDbContext db, ICurrentUser user)
     : IRequestHandler<GetTaxSummaryQuery, TaxSummaryDto>
 {
     public async Task<TaxSummaryDto> Handle(GetTaxSummaryQuery request, CancellationToken ct)
@@ -37,14 +39,21 @@ public sealed class GetTaxSummaryHandler(IAppDbContext db)
             .Where(o => o.Status == OrderStatus.Closed
                      && o.ClosedAt >= request.From
                      && o.ClosedAt < request.To);
-        if (request.BranchId.HasValue)
-            orderQuery = orderQuery.Where(o => o.BranchId == request.BranchId.Value);
+        var scope = user.ReportScope(request.BranchId);
+        if (scope is not null) orderQuery = orderQuery.Where(o => scope.Contains(o.BranchId));
 
         var orderIds = await orderQuery.Select(o => o.Id).ToListAsync(ct);
-        if (orderIds.Count == 0)
-        {
-            return new TaxSummaryDto(request.From, request.To, 0, 0m, 0m, []);
-        }
+
+        // Tax given back with refunds made in the period, whenever the sale itself was.
+        var refunds = db.Set<Refund>().AsNoTracking()
+            .Where(r => r.RefundedAt >= request.From && r.RefundedAt < request.To);
+        if (scope is not null) refunds = refunds.Where(r => scope.Contains(r.BranchId));
+        var refundedTax = (await (
+                from r in refunds
+                join o in db.Set<Order>().AsNoTracking() on r.OrderId equals o.Id
+                where o.TaxAmount > 0 && o.GrandTotalAmount > 0
+                select new { r.Amount, o.TaxAmount, o.GrandTotalAmount }).ToListAsync(ct))
+            .Sum(r => Math.Min(r.Amount, Math.Round(r.Amount * r.TaxAmount / r.GrandTotalAmount, 4)));
 
         var lines = await db.Set<OrderLine>().AsNoTracking()
             .Where(l => orderIds.Contains(l.OrderId))
@@ -65,6 +74,8 @@ public sealed class GetTaxSummaryHandler(IAppDbContext db)
             orderIds.Count,
             byRate.Sum(r => r.TaxableSales),
             byRate.Sum(r => r.TaxCollected),
-            byRate);
+            byRate,
+            refundedTax,
+            byRate.Sum(r => r.TaxCollected) - refundedTax);
     }
 }

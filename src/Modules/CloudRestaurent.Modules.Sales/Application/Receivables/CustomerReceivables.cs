@@ -134,10 +134,10 @@ public sealed class GetCustomerBalancesHandler(IAppDbContext db)
         GetCustomerBalancesQuery request, CancellationToken ct)
     {
         var customers = await db.Set<Customer>().AsNoTracking()
-            .Where(c => c.IsActive && (c.Type == ContactType.Customer || c.Type == ContactType.Both))
+            .Where(c => c.Type == ContactType.Customer || c.Type == ContactType.Both)
             .Select(c => new
             {
-                c.Id, c.FullName, c.Phone,
+                c.Id, c.FullName, c.Phone, c.IsActive,
                 Opening = c.OpeningBalance.Amount,
                 Currency = c.OpeningBalance.Currency
             })
@@ -155,6 +155,8 @@ public sealed class GetCustomerBalancesHandler(IAppDbContext db)
         // Unpaid credit sales are the other half of what a customer owes.
         var chargedByContact = await GetCustomerReceivableHandler.CreditOutstandingByCustomerAsync(db, ids, ct);
 
+        // Someone who was deactivated still owes what they owe; they only drop off once it is nil.
+        var active = customers.Where(c => c.IsActive).Select(c => c.Id).ToHashSet();
         var rows = customers.Select(c =>
         {
             var received = receivedByContact.GetValueOrDefault(c.Id);
@@ -162,7 +164,7 @@ public sealed class GetCustomerBalancesHandler(IAppDbContext db)
             return new CustomerBalanceRowDto(
                 c.Id, c.FullName, c.Phone, c.Currency,
                 c.Opening, received, Math.Max(0, c.Opening + charged - received));
-        });
+        }).Where(r => r.TotalReceivable > 0.0001m || active.Contains(r.CustomerId));
 
         if (request.OnlyWithBalance)
             rows = rows.Where(r => r.TotalReceivable > 0.0001m);

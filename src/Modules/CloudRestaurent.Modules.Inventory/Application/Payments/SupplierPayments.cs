@@ -181,10 +181,11 @@ public sealed class GetSupplierBalancesHandler(IAppDbContext db)
         GetSupplierBalancesQuery request, CancellationToken ct)
     {
         var suppliers = await db.Set<Customer>().AsNoTracking()
-            .Where(c => c.IsActive && (c.Type == ContactType.Supplier || c.Type == ContactType.Both))
+            .Where(c => c.Type == ContactType.Supplier || c.Type == ContactType.Both)
             .Select(c => new
             {
                 c.Id,
+                c.IsActive,
                 c.Type,
                 Name = c.SupplierBusinessName ?? c.FullName,
                 c.Phone,
@@ -215,6 +216,8 @@ public sealed class GetSupplierBalancesHandler(IAppDbContext db)
             var total = opening + outstanding - credit;
 
             if (request.OnlyWithBalance && total <= 0.0001m) continue;
+            // A deactivated supplier stays on the list until the account is settled.
+            if (!s.IsActive && Math.Abs(total) <= 0.0001m) continue;
 
             result.Add(new SupplierBalanceRowDto(
                 s.Id, s.Name, s.Phone,
@@ -248,7 +251,7 @@ public sealed record RecordSupplierPaymentCommand(
     string? Reference,
     DateOnly? PaidOn,
     string? Notes,
-    IReadOnlyList<SupplierPaymentAllocationInput>? Allocations) : IRequest<ContactPaymentDto>;
+    IReadOnlyList<SupplierPaymentAllocationInput>? Allocations) : IRequest<ContactPaymentDto>, IExclusiveCommand;
 
 public sealed class RecordSupplierPaymentValidator : AbstractValidator<RecordSupplierPaymentCommand>
 {
@@ -263,7 +266,7 @@ public sealed class RecordSupplierPaymentValidator : AbstractValidator<RecordSup
 }
 
 public sealed class RecordSupplierPaymentHandler(
-    IAppDbContext db, ICurrentUser user, ITenantContext tenant, ILedgerPoster ledger)
+    IAppDbContext db, ICurrentUser user, ITenantContext tenant, ILedgerPoster ledger, ICashDrawer drawer)
     : IRequestHandler<RecordSupplierPaymentCommand, ContactPaymentDto>
 {
     public async Task<ContactPaymentDto> Handle(RecordSupplierPaymentCommand request, CancellationToken ct)
@@ -344,6 +347,9 @@ public sealed class RecordSupplierPaymentHandler(
             null, request.Notes, userId);
 
         db.Set<ContactPayment>().Add(payment);
+        if (request.Method == ContactPaymentMethod.Cash)
+            await drawer.PayOutAsync(userId, request.Amount, payment.Id, payment.Number,
+                $"Paid to {supplier.SupplierBusinessName ?? supplier.FullName}", ct);
 
         var createdPaymentIds = new List<Guid>();
         var allocationRows = new List<PaymentAllocationDto>();

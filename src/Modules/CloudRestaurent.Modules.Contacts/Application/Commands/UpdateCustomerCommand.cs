@@ -25,7 +25,9 @@ public sealed record UpdateCustomerCommand(
     AddressDto? ShippingAddress = null,
     Guid? CustomerGroupId = null,
     DateOnly? DateOfBirth = null,
-    Gender? Gender = null) : IRequest<CustomerDto>;
+    Gender? Gender = null,
+    /// <summary>Corrects a wrongly entered opening balance. Null leaves it alone.</summary>
+    decimal? OpeningBalanceAmount = null) : IRequest<CustomerDto>, IExclusiveCommand;
 
 public sealed class UpdateCustomerValidator : AbstractValidator<UpdateCustomerCommand>
 {
@@ -34,6 +36,7 @@ public sealed class UpdateCustomerValidator : AbstractValidator<UpdateCustomerCo
         RuleFor(x => x.Id).NotEmpty();
         RuleFor(x => x.FullName).NotEmpty().MaximumLength(200);
         RuleFor(x => x.Phone).MaximumLength(50);
+        RuleFor(x => x.OpeningBalanceAmount).GreaterThanOrEqualTo(0).When(x => x.OpeningBalanceAmount.HasValue);
         RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email))
             .MaximumLength(256);
         RuleFor(x => x.Notes).MaximumLength(2000);
@@ -48,7 +51,7 @@ public sealed class UpdateCustomerValidator : AbstractValidator<UpdateCustomerCo
     }
 }
 
-public sealed class UpdateCustomerHandler(IAppDbContext db) : IRequestHandler<UpdateCustomerCommand, CustomerDto>
+public sealed class UpdateCustomerHandler(IAppDbContext db, ICurrentUser user, ILedgerPoster ledger) : IRequestHandler<UpdateCustomerCommand, CustomerDto>
 {
     public async Task<CustomerDto> Handle(UpdateCustomerCommand request, CancellationToken ct)
     {
@@ -65,6 +68,22 @@ public sealed class UpdateCustomerHandler(IAppDbContext db) : IRequestHandler<Up
         if (request.CustomerGroupId is { } gid &&
             !await db.Set<CustomerGroup>().AnyAsync(g => g.Id == gid, ct))
             throw new NotFoundException("CustomerGroup", gid);
+
+        var opening = customer.OpeningBalance;
+        var wasSupplier = customer.Type == ContactType.Supplier;
+        // A supplier's opening balance is what we owe, a customer's is what they owe us.
+        // Switching one to the other would turn a debt around.
+        if (opening.Amount > 0 && wasSupplier != (request.Type == ContactType.Supplier))
+            throw new BusinessRuleException(
+                "This contact has an opening balance, so it can't switch between customer and supplier. " +
+                "Set the opening balance to 0 and save first.");
+        var correction = (request.OpeningBalanceAmount ?? opening.Amount) - opening.Amount;
+        if (correction != 0)
+        {
+            if (!user.IsInRole("TenantAdmin") && !user.IsInRole("SuperAdmin") && !user.IsInRole("BranchManager"))
+                throw new ForbiddenException("Only a manager can correct an opening balance.");
+            customer.SetOpeningBalance(new Money(opening.Amount + correction, opening.Currency));
+        }
 
         customer.Update(request.FullName.Trim(), phone, email,
             string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim());
@@ -94,6 +113,8 @@ public sealed class UpdateCustomerHandler(IAppDbContext db) : IRequestHandler<Up
         entry.Property("CreditLimitCurrency").CurrentValue = customer.CreditLimit?.Currency;
 
         await db.SaveChangesAsync(ct);
+        await ledger.PostOpeningBalanceChangeAsync(
+            customer.TenantId, customer.Id, wasSupplier, correction, opening.Currency, ct);
 
         return CustomerDtoBuilder.Build(db, customer);
     }

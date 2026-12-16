@@ -49,7 +49,7 @@ public sealed record KotDto(
 ///
 /// With <paramref name="Reprint"/> the whole order comes back and nothing is recorded.
 /// </summary>
-public sealed record SendToKitchenCommand(Guid OrderId, bool Reprint) : IRequest<KotDto>;
+public sealed record SendToKitchenCommand(Guid OrderId, bool Reprint) : IRequest<KotDto>, IExclusiveCommand;
 
 public sealed class SendToKitchenHandler(IAppDbContext db, ICurrentUser currentUser, KitchenDispatcher kitchen)
     : IRequestHandler<SendToKitchenCommand, KotDto>

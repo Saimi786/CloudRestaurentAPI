@@ -15,7 +15,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Kitchen.Commands;
 /// the ticket have bumped, the ticket auto-advances to Ready so expediter can plate up.
 /// </summary>
 public sealed record BumpKitchenStationCommand(Guid TicketId, Guid StationId, bool Unbump = false)
-    : IRequest<KitchenTicketDto>;
+    : IRequest<KitchenTicketDto>, IExclusiveCommand;
 
 public sealed class BumpKitchenStationHandler(IAppDbContext db, IKitchenNotifier kitchen, ICurrentUser currentUser)
     : IRequestHandler<BumpKitchenStationCommand, KitchenTicketDto>

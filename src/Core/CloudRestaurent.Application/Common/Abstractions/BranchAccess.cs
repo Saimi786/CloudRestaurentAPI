@@ -13,6 +13,17 @@ namespace CloudRestaurent.Application.Common.Abstractions;
 /// </summary>
 public static class BranchAccess
 {
+    /// <summary>
+    /// The branches a report may cover: the one asked for if it is theirs, otherwise every
+    /// branch they work at. Null means all of them.
+    /// </summary>
+    public static IReadOnlyList<Guid>? ReportScope(this ICurrentUser user, Guid? asked)
+    {
+        if (asked is not { } branchId) return user.CanAccessAllBranches ? null : user.BranchIds;
+        user.EnsureCanAccess(branchId);
+        return [branchId];
+    }
+
     public static void EnsureCanAccess(this ICurrentUser user, Guid branchId)
     {
         if (user.CanAccessAllBranches) return;

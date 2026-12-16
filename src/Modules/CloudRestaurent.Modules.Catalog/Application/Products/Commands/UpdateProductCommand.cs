@@ -44,7 +44,7 @@ public sealed record UpdateProductCommand(
     bool PrintOnKot2 = false,
     /// <summary>False restricts the product to <paramref name="BranchIds"/>.</summary>
     bool AvailableAtAllBranches = true,
-    IReadOnlyList<Guid>? BranchIds = null) : IRequest<ProductDto>;
+    IReadOnlyList<Guid>? BranchIds = null) : IRequest<ProductDto>, IExclusiveCommand;
 
 public sealed class UpdateProductValidator : AbstractValidator<UpdateProductCommand>
 {
@@ -70,7 +70,8 @@ public sealed class UpdateProductValidator : AbstractValidator<UpdateProductComm
     }
 }
 
-public sealed class UpdateProductHandler(IAppDbContext db, ITenantContext tenantContext) : IRequestHandler<UpdateProductCommand, ProductDto>
+public sealed class UpdateProductHandler(
+    IAppDbContext db, ITenantContext tenantContext, IStockHistory stock, ILedgerPoster ledger) : IRequestHandler<UpdateProductCommand, ProductDto>
 {
     public async Task<ProductDto> Handle(UpdateProductCommand request, CancellationToken ct)
     {
@@ -89,6 +90,15 @@ public sealed class UpdateProductHandler(IAppDbContext db, ITenantContext tenant
         if (sku is not null &&
             await db.Set<Product>().AnyAsync(p => p.Id != request.Id && p.Sku == sku, ct))
             throw new ConflictException($"A product with SKU '{sku}' already exists.");
+
+        // What is on the shelf is counted in this unit: 10 KG would silently become 10 grams.
+        if (product.UnitId != request.UnitId && await stock.HasMovedAsync(product.Id, ct))
+            throw new BusinessRuleException(
+                $"The unit of '{product.Name}' can't be changed because it already has stock records. " +
+                "Add a new product with the right unit instead.");
+        var entry = db.Entry(product);
+        var oldCost = Domain.StockCost.Of(
+            (decimal?)entry.Property("CostPriceAmount").CurrentValue, product.BasePrice.Amount, product.IsSold);
 
         product.Update(
             request.CategoryId, request.UnitId, sku, request.Name,
@@ -114,7 +124,6 @@ public sealed class UpdateProductHandler(IAppDbContext db, ITenantContext tenant
         else
             product.SetCostPrice(null);
 
-        var entry = db.Entry(product);
         entry.Property("CostPriceAmount").CurrentValue = product.CostPrice?.Amount;
         entry.Property("CostPriceCurrency").CurrentValue = product.CostPrice?.Currency;
         // Replace the outlet assignment to match what was submitted.
@@ -125,6 +134,8 @@ public sealed class UpdateProductHandler(IAppDbContext db, ITenantContext tenant
 
 
         await db.SaveChangesAsync(ct);
+        await ledger.PostCostChangeAsync(product.TenantId, product.Id, oldCost,
+            Domain.StockCost.Of(product.CostPrice?.Amount, product.BasePrice.Amount, product.IsSold), ct);
 
         var costAmount = entry.Property("CostPriceAmount").CurrentValue as decimal?;
         var costCurrency = entry.Property("CostPriceCurrency").CurrentValue as string;

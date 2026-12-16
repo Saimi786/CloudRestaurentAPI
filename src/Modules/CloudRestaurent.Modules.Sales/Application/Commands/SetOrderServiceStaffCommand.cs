@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Sales.Application.Commands;
 
 /// <summary>Put a member of staff down as having served an open order, or clear it.</summary>
-public sealed record SetOrderServiceStaffCommand(Guid OrderId, Guid? UserId) : IRequest<OrderDto>;
+public sealed record SetOrderServiceStaffCommand(Guid OrderId, Guid? UserId) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class SetOrderServiceStaffHandler(
     IAppDbContext db, ICurrentUser currentUser, ITenantContext tenantContext, IIdentityService identity)

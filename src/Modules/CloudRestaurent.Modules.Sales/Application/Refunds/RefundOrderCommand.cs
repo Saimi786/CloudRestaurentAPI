@@ -15,7 +15,7 @@ public sealed record RefundOrderCommand(
     decimal Amount,
     PaymentMethod Method,
     string? Reason,
-    IReadOnlyList<RefundLineInput>? Lines) : IRequest<RefundDto>;
+    IReadOnlyList<RefundLineInput>? Lines) : IRequest<RefundDto>, IExclusiveCommand;
 
 public sealed class RefundOrderValidator : AbstractValidator<RefundOrderCommand>
 {

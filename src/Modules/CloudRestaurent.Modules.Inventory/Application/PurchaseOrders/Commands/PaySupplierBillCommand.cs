@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Inventory.Application.PurchaseOrders.Commands;
 
 public sealed record PaySupplierBillCommand(
-    Guid BillId, decimal Amount, SupplierBillPaymentMethod Method, string? Reference) : IRequest<Guid>;
+    Guid BillId, decimal Amount, SupplierBillPaymentMethod Method, string? Reference) : IRequest<Guid>, IExclusiveCommand;
 
 public sealed class PaySupplierBillValidator : AbstractValidator<PaySupplierBillCommand>
 {
@@ -22,7 +22,7 @@ public sealed class PaySupplierBillValidator : AbstractValidator<PaySupplierBill
 }
 
 public sealed class PaySupplierBillHandler(
-    IAppDbContext db, ICurrentUser user, ILedgerPoster ledger, ITenantContext tenant)
+    IAppDbContext db, ICurrentUser user, ILedgerPoster ledger, ITenantContext tenant, ICashDrawer drawer)
     : IRequestHandler<PaySupplierBillCommand, Guid>
 {
     public async Task<Guid> Handle(PaySupplierBillCommand request, CancellationToken ct)
@@ -45,6 +45,8 @@ public sealed class PaySupplierBillHandler(
             userId, DateTimeOffset.UtcNow);
         bill.AddPayment(payment);
         db.Set<SupplierBillPayment>().Add(payment);
+        if (request.Method == SupplierBillPaymentMethod.Cash)
+            await drawer.PayOutAsync(userId, request.Amount, payment.Id, bill.Number, $"Paid on bill {bill.Number}", ct);
 
         await db.SaveChangesAsync(ct);
         await ledger.PostSupplierBillPaymentAsync(tenantId, payment.Id, ct);

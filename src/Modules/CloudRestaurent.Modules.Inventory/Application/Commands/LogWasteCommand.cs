@@ -17,7 +17,7 @@ public sealed record LogWasteCommand(
     decimal Quantity,
     WasteReason Reason,
     string? Notes,
-    DateTimeOffset? OccurredAt) : IRequest<WasteLogDto>;
+    DateTimeOffset? OccurredAt) : IRequest<WasteLogDto>, IExclusiveCommand;
 
 public sealed record WasteLogDto(
     Guid Id, Guid BranchId, string BranchName,

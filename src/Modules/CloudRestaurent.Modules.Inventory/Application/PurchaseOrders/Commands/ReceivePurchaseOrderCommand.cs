@@ -23,7 +23,7 @@ public sealed record ReceivePurchaseOrderCommand(
     DateOnly? BillDate,
     DateOnly? DueDate,
     IReadOnlyList<ReceiveLineInput> Lines)
-    : IRequest<PurchaseOrderDto>;
+    : IRequest<PurchaseOrderDto>, IExclusiveCommand;
 
 public sealed class ReceivePurchaseOrderValidator : AbstractValidator<ReceivePurchaseOrderCommand>
 {
@@ -81,6 +81,9 @@ public sealed class ReceivePurchaseOrderHandler(
         var grnBatchId = Guid.NewGuid();      // for GL idempotency
         var occurredAt = DateTimeOffset.UtcNow;
         decimal grnValue = 0m;
+        // Where averaging can't carry the old value over exactly: stock sold before it arrived,
+        // or held without a cost.
+        decimal revalued = 0m, broughtIn = 0m;
 
         foreach (var input in request.Lines)
         {
@@ -118,17 +121,23 @@ public sealed class ReceivePurchaseOrderHandler(
             // the new price simply becomes the cost.
             var entry = db.Entry(products[line.ProductId]);
             var held = Math.Max(0m, onHand.GetValueOrDefault(line.ProductId));
-            var oldCost = (decimal?)entry.Property("CostPriceAmount").CurrentValue;
+            var product = products[line.ProductId];
+            var oldCost = Modules.Catalog.Domain.StockCost.Of(
+                (decimal?)entry.Property("CostPriceAmount").CurrentValue, product.BasePrice.Amount, product.IsSold);
             var paid = line.UnitCost * prodUnit.ConversionFactor / lineUnit.ConversionFactor;
-            var newCost = oldCost is > 0 && held > 0
-                ? (held * oldCost.Value + qtyInProductUnit * paid) / (held + qtyInProductUnit)
+            var newCost = oldCost > 0 && held > 0
+                ? (held * oldCost + qtyInProductUnit * paid) / (held + qtyInProductUnit)
                 : paid;
             if (newCost > 0)
             {
                 entry.Property("CostPriceAmount").CurrentValue = Math.Round(newCost, 4);
                 entry.Property("CostPriceCurrency").CurrentValue = po.Currency;
             }
-            onHand[line.ProductId] = onHand.GetValueOrDefault(line.ProductId) + qtyInProductUnit;
+            var before = onHand.GetValueOrDefault(line.ProductId);
+            onHand[line.ProductId] = before + qtyInProductUnit;
+            var change = (before + qtyInProductUnit) * (newCost > 0 ? Math.Round(newCost, 4) : oldCost)
+                - before * oldCost - Math.Round(input.Quantity * line.UnitCost, 4);
+            if (oldCost == 0 && before > 0) broughtIn += change; else revalued += change;
 
             grnValue += Math.Round(input.Quantity * line.UnitCost, 4);
         }
@@ -142,6 +151,9 @@ public sealed class ReceivePurchaseOrderHandler(
             await ledger.PostGoodsReceiptAsync(
                 tenantId, po.Id, grnBatchId, grnValue, po.Currency, occurredAt, ct);
         }
+
+        await ledger.PostStockValueChangeAsync(tenantId, po.Id, broughtIn, true, $"Stock valued on {po.Number}", ct);
+        await ledger.PostStockValueChangeAsync(tenantId, po.Id, revalued, false, $"Cost changed on {po.Number}", ct);
 
         // Every delivery is owed for when it arrives, whether or not the rest ever comes. An
         // order part-received before bills worked this way catches up here.

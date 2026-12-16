@@ -23,7 +23,7 @@ public sealed record OpenOrderCommand(
     /// Open a second ticket on a table that already has one — two parties sharing, or a split
     /// bill. Without it the request is refused with a 409, since it is nearly always a mistake.
     /// </summary>
-    bool ShareTable = false) : IRequest<OrderDto>;
+    bool ShareTable = false) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class OpenOrderValidator : AbstractValidator<OpenOrderCommand>
 {

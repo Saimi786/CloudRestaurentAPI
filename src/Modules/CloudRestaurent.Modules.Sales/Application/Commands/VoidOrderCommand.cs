@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CloudRestaurent.Modules.Sales.Application.Commands;
 
-public sealed record VoidOrderCommand(Guid OrderId) : IRequest<OrderDto>;
+public sealed record VoidOrderCommand(Guid OrderId) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class VoidOrderHandler(IAppDbContext db, KitchenDispatcher kitchen, ICurrentUser currentUser) : IRequestHandler<VoidOrderCommand, OrderDto>
 {

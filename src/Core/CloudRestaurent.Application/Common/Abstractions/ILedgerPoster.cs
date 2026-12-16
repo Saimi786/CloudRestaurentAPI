@@ -44,7 +44,7 @@ public interface ILedgerPoster
     /// settles as credit rather than as money leaving the drawer.
     /// </summary>
     Task PostPurchaseReturnAsync(
-        Guid tenantId, Guid purchaseReturnId, decimal value, string currency,
+        Guid tenantId, Guid purchaseReturnId, decimal value, decimal stockValue, string currency,
         DateTimeOffset operationDate, CancellationToken ct);
 
     /// <summary>
@@ -72,6 +72,22 @@ public interface ILedgerPoster
     /// Losses are an expense; stock put in for the first time is the owner's.
     /// </summary>
     Task PostStockAdjustmentAsync(Guid tenantId, Guid stockMovementId, CancellationToken ct);
+
+    /// <summary>
+    /// Stock already on the shelf is now worth <paramref name="value"/> more (or less).
+    /// <paramref name="broughtIn"/> when it had no value before, which makes it the owner's
+    /// rather than a gain. Differences under a paisa are ignored.
+    /// </summary>
+    Task PostStockValueChangeAsync(
+        Guid tenantId, Guid sourceId, decimal value, bool broughtIn, string description, CancellationToken ct);
+
+    /// <summary>A product's cost price was changed by hand: revalue what is held of it.</summary>
+    Task PostCostChangeAsync(
+        Guid tenantId, Guid productId, decimal oldUnitCost, decimal newUnitCost, CancellationToken ct);
+
+    /// <summary>A wrongly entered opening balance was corrected by <paramref name="difference"/>.</summary>
+    Task PostOpeningBalanceChangeAsync(
+        Guid tenantId, Guid contactId, bool isSupplier, decimal difference, string currency, CancellationToken ct);
 
     /// <summary>
     /// The supplier's invoice differs from what the goods were received at, by

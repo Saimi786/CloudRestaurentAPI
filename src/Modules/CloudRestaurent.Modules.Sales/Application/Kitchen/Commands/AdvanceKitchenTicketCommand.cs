@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Sales.Application.Kitchen.Commands;
 
 public sealed record AdvanceKitchenTicketCommand(Guid Id, KitchenTicketStatus Next)
-    : IRequest<KitchenTicketDto>;
+    : IRequest<KitchenTicketDto>, IExclusiveCommand;
 
 public sealed class AdvanceKitchenTicketHandler(IAppDbContext db, IKitchenNotifier notifier, ICurrentUser currentUser)
     : IRequestHandler<AdvanceKitchenTicketCommand, KitchenTicketDto>

@@ -18,7 +18,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Commands;
 /// and ring it again, losing its modifiers and any price override with it.
 /// </summary>
 public sealed record SetOrderLineQuantityCommand(Guid OrderId, Guid LineId, decimal Quantity)
-    : IRequest<OrderDto>;
+    : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class SetOrderLineQuantityValidator : AbstractValidator<SetOrderLineQuantityCommand>
 {
@@ -85,7 +85,7 @@ public sealed class SetOrderLineQuantityHandler(
 /// Empty the cart without voiding the order — the customer changed their mind about
 /// everything, but the ticket (its table, its customer) is still the one being served.
 /// </summary>
-public sealed record ClearOrderLinesCommand(Guid OrderId) : IRequest<OrderDto>;
+public sealed record ClearOrderLinesCommand(Guid OrderId) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class ClearOrderLinesHandler(
     IAppDbContext db, ICurrentUser currentUser, PromotionRecomputer promotions, KitchenDispatcher kitchen)

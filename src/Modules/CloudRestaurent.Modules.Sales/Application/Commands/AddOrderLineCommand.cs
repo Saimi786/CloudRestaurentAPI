@@ -25,7 +25,7 @@ public sealed record AddOrderLineCommand(
     /// a quotation. Those are not refused because the item has since been marked sold out or
     /// its options changed.
     /// </summary>
-    bool AlreadyAgreed = false) : IRequest<OrderDto>;
+    bool AlreadyAgreed = false) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class AddOrderLineValidator : AbstractValidator<AddOrderLineCommand>
 {

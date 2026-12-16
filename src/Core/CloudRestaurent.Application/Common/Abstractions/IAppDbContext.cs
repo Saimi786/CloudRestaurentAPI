@@ -21,4 +21,10 @@ public interface IAppDbContext
     /// when <c>tx is not null</c>.
     /// </summary>
     Task<IDbContextTransaction?> BeginTransactionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Wait until no one else is changing this tenant's books, then hold that until the current
+    /// transaction ends. Must be called inside a transaction.
+    /// </summary>
+    Task LockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default);
 }

@@ -14,7 +14,7 @@ public sealed record GetSalesSummaryQuery(
     int UtcOffsetMinutes = 0)
     : IRequest<SalesSummaryDto>;
 
-public sealed class GetSalesSummaryHandler(IAppDbContext db)
+public sealed class GetSalesSummaryHandler(IAppDbContext db, ICurrentUser user)
     : IRequestHandler<GetSalesSummaryQuery, SalesSummaryDto>
 {
     public async Task<SalesSummaryDto> Handle(GetSalesSummaryQuery request, CancellationToken ct)
@@ -23,8 +23,8 @@ public sealed class GetSalesSummaryHandler(IAppDbContext db)
             .Where(o => o.Status == OrderStatus.Closed
                      && o.ClosedAt >= request.From
                      && o.ClosedAt < request.To);
-        if (request.BranchId.HasValue)
-            orders = orders.Where(o => o.BranchId == request.BranchId.Value);
+        var scope = user.ReportScope(request.BranchId);
+        if (scope is not null) orders = orders.Where(o => scope.Contains(o.BranchId));
 
         var rows = await orders
             .Select(o => new {
@@ -51,7 +51,7 @@ public sealed class GetSalesSummaryHandler(IAppDbContext db)
 
         var refunds = db.Set<Refund>().AsNoTracking()
             .Where(r => r.RefundedAt >= request.From && r.RefundedAt < request.To);
-        if (request.BranchId.HasValue) refunds = refunds.Where(r => r.BranchId == request.BranchId.Value);
+        if (scope is not null) refunds = refunds.Where(r => scope.Contains(r.BranchId));
         var refundTotal = await refunds.SumAsync(r => (decimal?)r.Amount, ct) ?? 0m;
 
         var subtotal = rows.Sum(r => r.SubtotalAmount);

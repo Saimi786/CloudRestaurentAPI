@@ -10,7 +10,7 @@ public sealed record GetTopProductsQuery(
     DateTimeOffset From, DateTimeOffset To, Guid? BranchId, int Take = 20)
     : IRequest<IReadOnlyList<TopProductRow>>;
 
-public sealed class GetTopProductsHandler(IAppDbContext db)
+public sealed class GetTopProductsHandler(IAppDbContext db, ICurrentUser user)
     : IRequestHandler<GetTopProductsQuery, IReadOnlyList<TopProductRow>>
 {
     public async Task<IReadOnlyList<TopProductRow>> Handle(GetTopProductsQuery request, CancellationToken ct)
@@ -19,8 +19,8 @@ public sealed class GetTopProductsHandler(IAppDbContext db)
             .Where(o => o.Status == OrderStatus.Closed
                      && o.ClosedAt >= request.From
                      && o.ClosedAt < request.To);
-        if (request.BranchId.HasValue)
-            orders = orders.Where(o => o.BranchId == request.BranchId.Value);
+        var scope = user.ReportScope(request.BranchId);
+        if (scope is not null) orders = orders.Where(o => scope.Contains(o.BranchId));
 
         var orderIds = await orders.Select(o => o.Id).ToListAsync(ct);
 

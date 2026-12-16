@@ -85,7 +85,7 @@ public sealed class GetDeliveriesHandler(IAppDbContext db, ICurrentUser currentU
 /// <summary>Record (or correct) where a delivery order is going. Creates the delivery on first use.</summary>
 public sealed record SetOrderDeliveryCommand(
     Guid OrderId, string Address, string? ContactName, string? ContactPhone, string? Notes)
-    : IRequest<OrderDto>;
+    : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class SetOrderDeliveryValidator : AbstractValidator<SetOrderDeliveryCommand>
 {
@@ -135,7 +135,7 @@ public sealed class SetOrderDeliveryHandler(
 // ---- Assign a rider ----
 
 public sealed record AssignDeliveryRiderCommand(Guid DeliveryId, Guid? RiderId, string RiderRole)
-    : IRequest<DeliveryDto>;
+    : IRequest<DeliveryDto>, IExclusiveCommand;
 
 public sealed class AssignDeliveryRiderHandler(
     IAppDbContext db, ICurrentUser currentUser, ITenantContext tenantContext, IIdentityService identity)
@@ -181,7 +181,7 @@ public enum DeliveryAction { PickUp, Delivered, Failed, Retry }
 /// rider: they may progress the deliveries given to them and nobody else's.
 /// </summary>
 public sealed record ChangeDeliveryStatusCommand(
-    Guid DeliveryId, DeliveryAction Action, string? Reason, bool OwnOnly) : IRequest<DeliveryDto>;
+    Guid DeliveryId, DeliveryAction Action, string? Reason, bool OwnOnly) : IRequest<DeliveryDto>, IExclusiveCommand;
 
 public sealed class ChangeDeliveryStatusValidator : AbstractValidator<ChangeDeliveryStatusCommand>
 {
@@ -236,7 +236,7 @@ public sealed class ChangeDeliveryStatusHandler(IAppDbContext db, ICurrentUser c
 /// ordinary payment and close commands, so the drawer, stock and ledger all follow, and it
 /// counts in the shift of whoever receives it.
 /// </summary>
-public sealed record SettleDeliveryCommand(Guid DeliveryId, PaymentMethod Method) : IRequest<DeliveryDto>;
+public sealed record SettleDeliveryCommand(Guid DeliveryId, PaymentMethod Method) : IRequest<DeliveryDto>, IExclusiveCommand;
 
 public sealed class SettleDeliveryHandler(IAppDbContext db, ICurrentUser currentUser, ISender sender)
     : IRequestHandler<SettleDeliveryCommand, DeliveryDto>

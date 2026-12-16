@@ -13,7 +13,8 @@ public sealed class InventoryModule : IModuleInstaller
         Version: "1.0.0",
         Description: "Stock balances, stock movements, adjustments");
 
-    public void RegisterServices(IServiceCollection services, IConfiguration configuration) { }
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration) =>
+        services.AddScoped<CloudRestaurent.Application.Common.Abstractions.IStockHistory, Infrastructure.StockHistory>();
 
     public void ConfigureModel(ModelBuilder modelBuilder)
     {

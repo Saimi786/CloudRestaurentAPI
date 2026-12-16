@@ -7,7 +7,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Refunds;
 
 public sealed record GetRefundsForOrderQuery(Guid OrderId) : IRequest<IReadOnlyList<RefundDto>>;
 
-public sealed class GetRefundsForOrderHandler(IAppDbContext db, IIdentityService identity, ITenantContext tenant)
+public sealed class GetRefundsForOrderHandler(IAppDbContext db, IIdentityService identity, ITenantContext tenant, ICurrentUser user)
     : IRequestHandler<GetRefundsForOrderQuery, IReadOnlyList<RefundDto>>
 {
     public async Task<IReadOnlyList<RefundDto>> Handle(GetRefundsForOrderQuery request, CancellationToken ct)
@@ -20,6 +20,7 @@ public sealed class GetRefundsForOrderHandler(IAppDbContext db, IIdentityService
 
         var order = await db.Set<Order>().AsNoTracking()
             .FirstOrDefaultAsync(o => o.Id == request.OrderId, ct);
+        if (order is not null) user.EnsureCanAccess(order.BranchId);
 
         var users = tenant.TenantId is { } tid
             ? (await identity.ListUsersAsync(tid, true, ct)).ToDictionary(u => u.Id, u => u.FullName)

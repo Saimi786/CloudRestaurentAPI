@@ -22,7 +22,9 @@ public static class DependencyInjection
             foreach (var a in assemblies)
                 cfg.RegisterServicesFromAssembly(a);
             cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
+            cfg.AddOpenBehavior(typeof(ExclusiveCommandBehavior<,>));
         });
+        services.AddScoped<Common.Abstractions.AfterCommitQueue>();
 
         foreach (var a in assemblies)
             services.AddValidatorsFromAssembly(a);

@@ -14,7 +14,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Commands;
 /// Open — holding is a marker on it, not a status — so everything that already works on
 /// open tickets (adding lines, paying, the table staying occupied) is untouched.
 /// </summary>
-public sealed record HoldOrderCommand(Guid OrderId, string? Note) : IRequest<OrderDto>;
+public sealed record HoldOrderCommand(Guid OrderId, string? Note) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class HoldOrderValidator : AbstractValidator<HoldOrderCommand>
 {
@@ -43,7 +43,7 @@ public sealed class HoldOrderHandler(IAppDbContext db, ICurrentUser currentUser)
 }
 
 /// <summary>Bring a held ticket back onto the till, clearing the hold and its note.</summary>
-public sealed record ResumeOrderCommand(Guid OrderId) : IRequest<OrderDto>;
+public sealed record ResumeOrderCommand(Guid OrderId) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class ResumeOrderHandler(IAppDbContext db, ICurrentUser currentUser)
     : IRequestHandler<ResumeOrderCommand, OrderDto>

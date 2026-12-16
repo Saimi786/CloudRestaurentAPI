@@ -25,7 +25,7 @@ public sealed record CreateQuotationCommand(
     DateOnly? ValidUntil,
     string? Notes,
     decimal DiscountAmount,
-    IReadOnlyList<QuotationLineInput> Lines) : IRequest<QuotationDto>;
+    IReadOnlyList<QuotationLineInput> Lines) : IRequest<QuotationDto>, IExclusiveCommand;
 
 public sealed record UpdateQuotationCommand(
     Guid Id,
@@ -33,7 +33,7 @@ public sealed record UpdateQuotationCommand(
     DateOnly? ValidUntil,
     string? Notes,
     decimal DiscountAmount,
-    IReadOnlyList<QuotationLineInput> Lines) : IRequest<QuotationDto>;
+    IReadOnlyList<QuotationLineInput> Lines) : IRequest<QuotationDto>, IExclusiveCommand;
 
 public sealed class QuotationLineInputValidator : AbstractValidator<QuotationLineInput>
 {

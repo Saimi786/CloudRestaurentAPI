@@ -13,7 +13,7 @@ namespace CloudRestaurent.Modules.Inventory.Application.PurchaseOrders.Commands;
 /// override reason to keep alongside (e.g. "agreed price increase, accepting variance").
 /// </summary>
 public sealed record MatchSupplierBillCommand(
-    Guid BillId, decimal Tolerance = 0.01m, string? OverrideReason = null) : IRequest<BillMatchStatus>;
+    Guid BillId, decimal Tolerance = 0.01m, string? OverrideReason = null) : IRequest<BillMatchStatus>, IExclusiveCommand;
 
 public sealed class MatchSupplierBillValidator : AbstractValidator<MatchSupplierBillCommand>
 {
@@ -57,7 +57,7 @@ public sealed class MatchSupplierBillHandler(IAppDbContext db, ICurrentUser user
     }
 }
 
-public sealed record DisputeSupplierBillCommand(Guid BillId, string Reason) : IRequest;
+public sealed record DisputeSupplierBillCommand(Guid BillId, string Reason) : IRequest, IExclusiveCommand;
 
 public sealed class DisputeSupplierBillValidator : AbstractValidator<DisputeSupplierBillCommand>
 {
@@ -88,7 +88,7 @@ public sealed record UpdateSupplierBillCommand(
     string? SupplierBillReference,
     DateOnly BillDate,
     DateOnly? DueDate,
-    string? Notes) : IRequest;
+    string? Notes) : IRequest, IExclusiveCommand;
 
 public sealed class UpdateSupplierBillValidator : AbstractValidator<UpdateSupplierBillCommand>
 {

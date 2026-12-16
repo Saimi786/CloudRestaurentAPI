@@ -91,7 +91,9 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
 
         // Debit: Discount (contra-revenue) if any
         // Everything taken off the bill: manual discount, promotions, redeemed points.
-        var discounts = order.DiscountAmount + order.PromotionDiscountAmount + order.RewardPointsRedeemedAmount;
+        // Worked back from the total, because a bill never goes below zero however big the
+        // discounts on it are.
+        var discounts = order.SubtotalAmount + order.TaxAmount - order.GrandTotalAmount;
         if (discounts > 0 && discountAcct is not null)
         {
             lines.Add(new AccountTransaction(
@@ -184,14 +186,11 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         };
         if (refundAcct is null) return;
 
-        // Apportion refund amount between subtotal and tax in same ratio as the order.
-        var orderTotal = order.SubtotalAmount + order.TaxAmount;
-        decimal refundSubtotal = refund.Amount, refundTax = 0m;
-        if (orderTotal > 0)
-        {
-            refundSubtotal = Math.Round(refund.Amount * (order.SubtotalAmount / orderTotal), 4);
-            refundTax = refund.Amount - refundSubtotal;
-        }
+        // The share of the bill given back takes the same share of its tax, so refunding a
+        // whole bill takes back all the tax on it, discount or no discount.
+        var refundTax = order.GrandTotalAmount <= 0 ? 0m : Math.Min(refund.Amount,
+            Math.Round(refund.Amount * order.TaxAmount / order.GrandTotalAmount, 4));
+        var refundSubtotal = refund.Amount - refundTax;
 
         var lines = new List<AccountTransaction>();
         var op = refund.RefundedAt;
@@ -234,19 +233,30 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         var restocked = await (
             from rl in db.Set<RefundLine>().AsNoTracking()
             join ol in db.Set<OrderLine>().AsNoTracking() on rl.OrderLineId equals ol.Id
-            where rl.RefundId == refundId && rl.Restock && ol.CostAmount > 0
-            select new { rl.Quantity, Sold = ol.Quantity, ol.CostAmount }).ToListAsync(ct);
+            join p in db.Set<Product>().AsNoTracking() on ol.ProductId equals p.Id
+            where rl.RefundId == refundId && rl.Restock
+            select new
+            {
+                rl.Quantity, Sold = ol.Quantity, ol.CostAmount, p.IsSold, List = p.BasePrice.Amount,
+                Cost = EF.Property<decimal?>(p, "CostPriceAmount")
+            }).ToListAsync(ct);
         var costBack = Math.Round(restocked.Sum(r => r.CostAmount * r.Quantity / r.Sold), 4);
-        if (costBack > 0 && byCode.TryGetValue("5000", out var cogsAcct) && byCode.TryGetValue("1200", out var inventoryAcct))
+        // It goes back on the shelf at what that item is worth now, which a purchase since the
+        // sale may have changed.
+        var shelfValue = Math.Round(restocked.Sum(r => r.Quantity * StockCost.Of(r.Cost, r.List, r.IsSold)), 4);
+        if (byCode.TryGetValue("5000", out var cogsAcct) && byCode.TryGetValue("1200", out var inventoryAcct)
+            && byCode.TryGetValue("5200", out var lossAcct))
         {
-            lines.Add(new AccountTransaction(
-                Guid.NewGuid(), tenantId, inventoryAcct.Id, LedgerSide.Debit,
-                costBack, ccy, "Refund", refundId,
-                $"Back in stock from {order.OrderNumber}", batchId, op));
-            lines.Add(new AccountTransaction(
-                Guid.NewGuid(), tenantId, cogsAcct.Id, LedgerSide.Credit,
-                costBack, ccy, "Refund", refundId,
-                $"Cost reversal on {order.OrderNumber}", batchId, op));
+            void Add(Account account, decimal debit, string text)
+            {
+                if (debit == 0) return;
+                lines.Add(new AccountTransaction(
+                    Guid.NewGuid(), tenantId, account.Id, debit > 0 ? LedgerSide.Debit : LedgerSide.Credit,
+                    Math.Abs(debit), ccy, "Refund", refundId, text, batchId, op));
+            }
+            Add(inventoryAcct, shelfValue, $"Back in stock from {order.OrderNumber}");
+            Add(cogsAcct, -costBack, $"Cost reversal on {order.OrderNumber}");
+            Add(lossAcct, costBack - shelfValue, $"Cost changed since {order.OrderNumber}");
         }
 
         var debits = lines.Where(l => l.Side == LedgerSide.Debit).Sum(l => l.Amount);
@@ -258,7 +268,7 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
     }
 
     public async Task PostPurchaseReturnAsync(
-        Guid tenantId, Guid purchaseReturnId, decimal value, string currency,
+        Guid tenantId, Guid purchaseReturnId, decimal value, decimal stockValue, string currency,
         DateTimeOffset operationDate, CancellationToken ct)
     {
         var batchId = $"PRET-{purchaseReturnId:N}";
@@ -275,10 +285,18 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
             Guid.NewGuid(), tenantId, ap.Id, LedgerSide.Debit,
             value, currency, "PurchaseReturn", purchaseReturnId,
             "AP reduced by goods returned", batchId, operationDate));
-        db.Set<AccountTransaction>().Add(new AccountTransaction(
-            Guid.NewGuid(), tenantId, inventory.Id, LedgerSide.Credit,
-            value, currency, "PurchaseReturn", purchaseReturnId,
-            "Inventory returned to supplier", batchId, operationDate));
+        if (stockValue > 0)
+            db.Set<AccountTransaction>().Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, inventory.Id, LedgerSide.Credit,
+                stockValue, currency, "PurchaseReturn", purchaseReturnId,
+                "Inventory returned to supplier", batchId, operationDate));
+        // The supplier's price for it and what we carried it at are rarely the same.
+        var gain = value - stockValue;
+        if (gain != 0 && byCode.GetValueOrDefault("5200") is { } loss)
+            db.Set<AccountTransaction>().Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, loss.Id, gain > 0 ? LedgerSide.Credit : LedgerSide.Debit,
+                Math.Abs(gain), currency, "PurchaseReturn", purchaseReturnId,
+                "Returned at a different price than it was carried at", batchId, operationDate));
     }
 
     public async Task PostGoodsReceiptAsync(
@@ -478,9 +496,10 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
             return;
 
         var price = await db.Set<Product>().AsNoTracking().Where(p => p.Id == m.ProductId)
-            .Select(p => new { Cost = EF.Property<decimal?>(p, "CostPriceAmount"), p.BasePrice.Currency })
+            .Select(p => new { Cost = EF.Property<decimal?>(p, "CostPriceAmount"), p.BasePrice, p.IsSold })
             .FirstOrDefaultAsync(ct);
-        var value = Math.Round(Math.Abs(m.QuantityInProductUnit) * (price?.Cost ?? 0m), 4);
+        if (price is null) return;
+        var value = Math.Round(Math.Abs(m.QuantityInProductUnit) * StockCost.Of(price.Cost, price.BasePrice.Amount, price.IsSold), 4);
         if (value <= 0) return;
 
         var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
@@ -501,7 +520,7 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
                      (other, stockIn ? LedgerSide.Credit : LedgerSide.Debit)
                  })
             db.Set<AccountTransaction>().Add(new AccountTransaction(
-                Guid.NewGuid(), tenantId, account.Id, side, value, price!.Currency,
+                Guid.NewGuid(), tenantId, account.Id, side, value, price.BasePrice.Currency,
                 "StockAdjustment", m.Id, $"Stock {m.Type}", batchId, m.OccurredAt));
         await db.SaveChangesAsync(ct);
     }
@@ -512,17 +531,80 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         if (difference == 0) return;
         var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
             .ToDictionary(a => a.Code);
-        if (!byCode.TryGetValue("1200", out var inventory) || !byCode.TryGetValue("2100", out var ap)) return;
+        // The goods stay on the shelf at the price they were received at; being charged more or
+        // less than that is a cost or a saving.
+        if (!byCode.TryGetValue("5200", out var variance) || !byCode.TryGetValue("2100", out var ap)) return;
 
         var batchId = $"BILLADJ-{Guid.NewGuid():N}";
         foreach (var (account, side) in new[]
                  {
-                     (inventory, difference > 0 ? LedgerSide.Debit : LedgerSide.Credit),
+                     (variance, difference > 0 ? LedgerSide.Debit : LedgerSide.Credit),
                      (ap, difference > 0 ? LedgerSide.Credit : LedgerSide.Debit)
                  })
             db.Set<AccountTransaction>().Add(new AccountTransaction(
                 Guid.NewGuid(), tenantId, account.Id, side, Math.Abs(difference), currency,
                 "BillDifference", billId, "Supplier invoice differs from goods received", batchId, DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostStockValueChangeAsync(
+        Guid tenantId, Guid sourceId, decimal value, bool broughtIn, string description, CancellationToken ct)
+    {
+        if (Math.Abs(value) < 0.01m) return;
+        var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
+            .ToDictionary(a => a.Code);
+        if (!byCode.TryGetValue("1200", out var inventory)
+            || !byCode.TryGetValue(broughtIn ? "3000" : "5200", out var other)) return;
+        var currency = await db.Set<CloudRestaurent.Domain.Tenants.BusinessSettings>().AsNoTracking()
+            .Select(b => b.DefaultCurrency).FirstOrDefaultAsync(ct) ?? "PKR";
+
+        var batchId = $"REVAL-{Guid.NewGuid():N}";
+        foreach (var (account, side) in new[]
+                 {
+                     (inventory, value > 0 ? LedgerSide.Debit : LedgerSide.Credit),
+                     (other, value > 0 ? LedgerSide.Credit : LedgerSide.Debit)
+                 })
+            db.Set<AccountTransaction>().Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, account.Id, side, Math.Round(Math.Abs(value), 4), currency,
+                "StockRevaluation", sourceId, description, batchId, DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostCostChangeAsync(
+        Guid tenantId, Guid productId, decimal oldUnitCost, decimal newUnitCost, CancellationToken ct)
+    {
+        if (oldUnitCost == newUnitCost) return;
+        var held = await db.Set<StockBalance>().AsNoTracking()
+            .Where(b => b.ProductId == productId).SumAsync(b => (decimal?)b.Quantity, ct) ?? 0m;
+        // Putting in a cost that was missing values stock the owner already had.
+        await PostStockValueChangeAsync(
+            tenantId, productId, held * (newUnitCost - oldUnitCost), oldUnitCost == 0, "Cost price changed", ct);
+    }
+
+    public async Task PostOpeningBalanceChangeAsync(
+        Guid tenantId, Guid contactId, bool isSupplier, decimal difference, string currency, CancellationToken ct)
+    {
+        if (difference == 0) return;
+        // Never posted yet: the new figure goes in as the opening balance itself.
+        if (!await db.Set<AccountTransaction>().AnyAsync(t => t.SourceType == "OpeningBalance" && t.SourceId == contactId, ct))
+        {
+            await PostCustomerOpeningBalancesAsync(tenantId, ct);
+            await PostSupplierOpeningBalancesAsync(tenantId, ct);
+            return;
+        }
+        var byCode = (await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct))
+            .ToDictionary(a => a.Code);
+        if (!byCode.TryGetValue(isSupplier ? "2100" : "1100", out var account)
+            || !byCode.TryGetValue("3000", out var equity)) return;
+
+        // A customer owing more is a debit; owing a supplier more is a credit.
+        var accountSide = difference > 0 != isSupplier ? LedgerSide.Debit : LedgerSide.Credit;
+        var equitySide = accountSide == LedgerSide.Debit ? LedgerSide.Credit : LedgerSide.Debit;
+        var batchId = $"OPENADJ-{Guid.NewGuid():N}";
+        foreach (var (a, side) in new[] { (account, accountSide), (equity, equitySide) })
+            db.Set<AccountTransaction>().Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, a.Id, side, Math.Abs(difference), currency,
+                "OpeningBalanceChange", contactId, "Opening balance corrected", batchId, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync(ct);
     }
 

@@ -29,15 +29,15 @@ public sealed record GetExpenseByCategoryQuery(
     DateTimeOffset From, DateTimeOffset To, Guid? BranchId)
     : IRequest<ExpenseByCategoryDto>;
 
-public sealed class GetExpenseByCategoryHandler(IAppDbContext db)
+public sealed class GetExpenseByCategoryHandler(IAppDbContext db, ICurrentUser user)
     : IRequestHandler<GetExpenseByCategoryQuery, ExpenseByCategoryDto>
 {
     public async Task<ExpenseByCategoryDto> Handle(GetExpenseByCategoryQuery request, CancellationToken ct)
     {
         var query = db.Set<Expense>().AsNoTracking()
             .Where(e => e.OccurredAt >= request.From && e.OccurredAt < request.To);
-        if (request.BranchId.HasValue)
-            query = query.Where(e => e.BranchId == request.BranchId.Value);
+        var scope = user.ReportScope(request.BranchId);
+        if (scope is not null) query = query.Where(e => scope.Contains(e.BranchId));
 
         var rows = await query
             .GroupBy(e => e.ExpenseAccountId)

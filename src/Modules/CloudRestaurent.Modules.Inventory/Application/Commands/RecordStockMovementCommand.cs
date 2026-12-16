@@ -19,7 +19,7 @@ public sealed record RecordStockMovementCommand(
     decimal Quantity,
     string? Reference,
     string? Notes,
-    DateTimeOffset? OccurredAt) : IRequest<StockMovementDto>;
+    DateTimeOffset? OccurredAt) : IRequest<StockMovementDto>, IExclusiveCommand;
 
 public sealed class RecordStockMovementValidator : AbstractValidator<RecordStockMovementCommand>
 {

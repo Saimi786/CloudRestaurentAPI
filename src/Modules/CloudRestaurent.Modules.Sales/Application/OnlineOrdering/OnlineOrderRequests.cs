@@ -61,7 +61,7 @@ public sealed class GetOnlineOrderRequestsHandler(IAppDbContext db, ICurrentUser
 /// so it is priced, stock-checked and sent to the kitchen exactly as if staff had rung it
 /// up. A dine-in request for a table that already has an open ticket joins that ticket.
 /// </summary>
-public sealed record AcceptOnlineOrderCommand(Guid Id) : IRequest<OnlineOrderRequestDto>;
+public sealed record AcceptOnlineOrderCommand(Guid Id) : IRequest<OnlineOrderRequestDto>, IExclusiveCommand;
 
 public sealed class AcceptOnlineOrderHandler(
     IAppDbContext db, ICurrentUser currentUser, ISender sender, KitchenDispatcher kitchen)
@@ -129,7 +129,7 @@ public sealed class AcceptOnlineOrderHandler(
     }
 }
 
-public sealed record RejectOnlineOrderCommand(Guid Id, string? Reason) : IRequest<OnlineOrderRequestDto>;
+public sealed record RejectOnlineOrderCommand(Guid Id, string? Reason) : IRequest<OnlineOrderRequestDto>, IExclusiveCommand;
 
 public sealed class RejectOnlineOrderValidator : AbstractValidator<RejectOnlineOrderCommand>
 {

@@ -19,7 +19,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Commands;
 ///
 /// Passing <c>Points = 0</c> clears any existing redemption.
 /// </summary>
-public sealed record SetOrderRewardRedemptionCommand(Guid OrderId, int Points) : IRequest<OrderDto>;
+public sealed record SetOrderRewardRedemptionCommand(Guid OrderId, int Points) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class SetOrderRewardRedemptionValidator : AbstractValidator<SetOrderRewardRedemptionCommand>
 {

@@ -26,7 +26,7 @@ public sealed record RecordPurchaseReturnCommand(
     DateOnly? ReturnedOn,
     string? Reference,
     string? Reason,
-    IReadOnlyList<PurchaseReturnLineInput> Lines) : IRequest<PurchaseReturnDto>;
+    IReadOnlyList<PurchaseReturnLineInput> Lines) : IRequest<PurchaseReturnDto>, IExclusiveCommand;
 
 public sealed class RecordPurchaseReturnValidator : AbstractValidator<RecordPurchaseReturnCommand>
 {
@@ -128,6 +128,26 @@ public sealed class RecordPurchaseReturnHandler(
             string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim());
 
         var balances = new Dictionary<Guid, StockBalance>();
+        var stockValue = 0m;
+
+        // Against an order, only what came in on it and hasn't gone back yet can be returned.
+        var returnable = new Dictionary<Guid, decimal>();
+        if (request.PurchaseOrderId is { } orderId)
+        {
+            var received = await (
+                from l in db.Set<PurchaseOrderLine>().AsNoTracking()
+                join u in db.Set<Unit>().AsNoTracking() on l.UnitId equals u.Id
+                where l.PurchaseOrderId == orderId
+                select new { l.ProductId, Base = l.ReceivedQuantity * u.ConversionFactor }).ToListAsync(ct);
+            var sentBack = await (
+                from l in db.Set<PurchaseReturnLine>().AsNoTracking()
+                join r in db.Set<PurchaseReturn>().AsNoTracking() on l.PurchaseReturnId equals r.Id
+                where r.PurchaseOrderId == orderId
+                select new { l.ProductId, l.QuantityInProductUnit }).ToListAsync(ct);
+            foreach (var p in products.Values.Where(p => units.ContainsKey(p.UnitId)))
+                returnable[p.Id] = received.Where(x => x.ProductId == p.Id).Sum(x => x.Base) / units[p.UnitId].ConversionFactor
+                    - sentBack.Where(x => x.ProductId == p.Id).Sum(x => x.QuantityInProductUnit);
+        }
 
         foreach (var input in request.Lines)
         {
@@ -147,6 +167,17 @@ public sealed class RecordPurchaseReturnHandler(
                     $"Unit '{lineUnit.Code}' is not in the same group as '{product.Name}' unit '{productUnit.Code}'. Cannot convert.");
 
             var qtyInProductUnit = input.Quantity * lineUnit.ConversionFactor / productUnit.ConversionFactor;
+
+            if (request.PurchaseOrderId is not null)
+            {
+                var left = returnable[product.Id];
+                if (qtyInProductUnit > left + 0.0001m)
+                    throw new BusinessRuleException(
+                        $"{product.Name}: only {Math.Max(0, left):0.###} {productUnit.Code} from that order can still be returned.");
+                returnable[product.Id] = left - qtyInProductUnit;
+            }
+            stockValue += qtyInProductUnit * CloudRestaurent.Modules.Catalog.Domain.StockCost.Of(
+                (decimal?)db.Entry(product).Property("CostPriceAmount").CurrentValue, product.BasePrice.Amount, product.IsSold);
 
             ret.AddLine(new PurchaseReturnLine(
                 Guid.NewGuid(), ret.Id, product.Id, input.UnitId,
@@ -211,7 +242,7 @@ public sealed class RecordPurchaseReturnHandler(
 
         // Exact reverse of the goods-receipt entry: the payable falls, inventory falls.
         await ledger.PostPurchaseReturnAsync(
-            tenantId, ret.Id, ret.TotalAmount, currency, occurredAt, ct);
+            tenantId, ret.Id, ret.TotalAmount, Math.Round(stockValue, 4), currency, occurredAt, ct);
         await db.SaveChangesAsync(ct);
 
         return PurchaseReturnDto.From(ret, supplier, branch.Name, products, units);

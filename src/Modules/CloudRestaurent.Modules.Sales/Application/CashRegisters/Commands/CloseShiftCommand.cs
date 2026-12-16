@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Sales.Application.CashRegisters.Commands;
 
 public sealed record CloseShiftCommand(Guid Id, decimal DeclaredClosingAmount, string? Notes)
-    : IRequest<CashRegisterShiftDto>;
+    : IRequest<CashRegisterShiftDto>, IExclusiveCommand;
 
 public sealed class CloseShiftValidator : AbstractValidator<CloseShiftCommand>
 {
@@ -48,7 +48,7 @@ public sealed class CloseShiftHandler(IAppDbContext db, ICurrentUser user, IMedi
 
 public sealed record AddShiftMovementCommand(
     Guid ShiftId, ShiftMovementType Type, decimal Amount, string? Reference, string? Notes)
-    : IRequest;
+    : IRequest, IExclusiveCommand;
 
 public sealed class AddShiftMovementValidator : AbstractValidator<AddShiftMovementCommand>
 {

@@ -220,7 +220,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 builder.Services.AddSignalR();
-builder.Services.AddSingleton<IKitchenNotifier, SignalRKitchenNotifier>();
+builder.Services.AddScoped<IKitchenNotifier, SignalRKitchenNotifier>();
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi(options =>

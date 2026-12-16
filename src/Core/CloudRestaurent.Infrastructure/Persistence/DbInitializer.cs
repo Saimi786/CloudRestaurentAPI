@@ -1,6 +1,7 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Modules.Accounting.Domain;
 using CloudRestaurent.Modules.Catalog.Domain;
+using CloudRestaurent.Modules.Inventory.Domain;
 using CloudRestaurent.Domain.Common;
 using CloudRestaurent.Domain.Companies;
 using CloudRestaurent.Modules.Restaurant.Domain;
@@ -55,9 +56,51 @@ public sealed class DbInitializer(
             await RefuseWellKnownDemoLoginAsync();
         }
         await EnsureTenantDefaultsAsync(ct);
+        await EnsureStockOnBooksAsync(ct);
         await EnsureLocationSupportUsersAsync(ct);
 
         logger.LogInformation("Database initialization complete.");
+    }
+
+    /// <summary>
+    /// Stock counted in before the ledger followed stock never reached it, so the Inventory
+    /// account would go negative as that stock is sold. Once per tenant, bring the account to
+    /// what the shelves are worth, against the owner's equity.
+    /// </summary>
+    private async Task EnsureStockOnBooksAsync(CancellationToken ct)
+    {
+        const string source = "StockTrueUp";
+        var done = (await db.Set<AccountTransaction>().IgnoreQueryFilters()
+            .Where(t => t.SourceType == source).Select(t => t.TenantId).Distinct().ToListAsync(ct)).ToHashSet();
+        var accounts = await db.Accounts.IgnoreQueryFilters()
+            .Where(a => a.Code == "1200" || a.Code == "3000").ToListAsync(ct);
+
+        foreach (var books in accounts.GroupBy(a => a.TenantId).Where(g => !done.Contains(g.Key)))
+        {
+            var inventory = books.FirstOrDefault(a => a.Code == "1200");
+            var equity = books.FirstOrDefault(a => a.Code == "3000");
+            if (inventory is null || equity is null) continue;
+
+            var worth = (await (
+                    from b in db.Set<StockBalance>().IgnoreQueryFilters()
+                    join p in db.Set<Product>().IgnoreQueryFilters() on b.ProductId equals p.Id
+                    where b.TenantId == books.Key && b.Quantity != 0
+                    select new { b.Quantity, p.IsSold, List = p.BasePrice.Amount, Cost = EF.Property<decimal?>(p, "CostPriceAmount") })
+                .ToListAsync(ct)).Sum(x => x.Quantity * StockCost.Of(x.Cost, x.List, x.IsSold));
+            var booked = (await db.Set<AccountTransaction>().IgnoreQueryFilters()
+                    .Where(t => t.TenantId == books.Key && t.AccountId == inventory.Id)
+                    .GroupBy(t => t.Side).Select(g => new { Side = g.Key, Total = g.Sum(t => t.Amount) }).ToListAsync(ct))
+                .Sum(x => x.Side == LedgerSide.Debit ? x.Total : -x.Total);
+            var missing = Math.Round(worth - booked, 4);
+            if (Math.Abs(missing) < 0.01m) continue;
+
+            foreach (var (account, debit) in new[] { (inventory, missing > 0), (equity, missing < 0) })
+                db.Set<AccountTransaction>().Add(new AccountTransaction(
+                    Guid.NewGuid(), books.Key, account.Id, debit ? LedgerSide.Debit : LedgerSide.Credit,
+                    Math.Abs(missing), "PKR", source, books.Key, "Stock already held, brought onto the books",
+                    $"STOCKOPEN-{books.Key:N}", DateTimeOffset.UtcNow));
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     private record SeedAccount(string Code, string Name, AccountClass Class, bool IsCashOrBank = false);

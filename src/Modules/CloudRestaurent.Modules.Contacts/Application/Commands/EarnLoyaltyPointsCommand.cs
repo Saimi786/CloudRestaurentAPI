@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CloudRestaurent.Modules.Contacts.Application.Commands;
 
-public sealed record EarnLoyaltyPointsCommand(Guid Id, int Points) : IRequest<CustomerDto>;
+public sealed record EarnLoyaltyPointsCommand(Guid Id, int Points) : IRequest<CustomerDto>, IExclusiveCommand;
 
 public sealed class EarnLoyaltyPointsValidator : AbstractValidator<EarnLoyaltyPointsCommand>
 {

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CloudRestaurent.Modules.Sales.Application.Commands;
 
 public sealed record OverrideLinePriceCommand(Guid OrderId, Guid LineId, decimal UnitPrice)
-    : IRequest<OrderDto>;
+    : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class OverrideLinePriceValidator : AbstractValidator<OverrideLinePriceCommand>
 {

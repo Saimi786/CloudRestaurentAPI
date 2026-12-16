@@ -18,9 +18,10 @@ public sealed class KitchenHub : Hub
     public static string GroupName(Guid branchId) => $"kitchen:{branchId:N}";
 }
 
-public sealed class SignalRKitchenNotifier(IHubContext<KitchenHub> hub) : IKitchenNotifier
+public sealed class SignalRKitchenNotifier(IHubContext<KitchenHub> hub, AfterCommitQueue afterCommit) : IKitchenNotifier
 {
     public Task TicketChangedAsync(Guid tenantId, Guid branchId, Guid ticketId, CancellationToken ct) =>
-        hub.Clients.Group(KitchenHub.GroupName(branchId))
-            .SendAsync("TicketChanged", new { ticketId }, ct);
+        // Screens reload when told, so they must not be told before the change is there to load.
+        afterCommit.RunAsync(() => hub.Clients.Group(KitchenHub.GroupName(branchId))
+            .SendAsync("TicketChanged", new { ticketId }, CancellationToken.None));
 }

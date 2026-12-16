@@ -15,7 +15,7 @@ namespace CloudRestaurent.Modules.Contacts.Application.Imports;
 /// Supplier columns:  FullName,Phone,Email,SupplierBusinessName,TaxNumber,OpeningBalance,Notes
 /// One handler — discriminated by command's ContactType. Avoids two near-identical files.
 /// </summary>
-public sealed record ImportContactsCommand(string CsvContent, ContactType Type) : IRequest<ImportResultDto>;
+public sealed record ImportContactsCommand(string CsvContent, ContactType Type) : IRequest<ImportResultDto>, IExclusiveCommand;
 
 public sealed class ImportContactsValidator : AbstractValidator<ImportContactsCommand>
 {

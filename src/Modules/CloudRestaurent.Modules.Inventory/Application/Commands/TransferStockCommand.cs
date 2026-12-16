@@ -19,7 +19,7 @@ public sealed record TransferStockCommand(
     decimal Quantity,
     string? Reference,
     string? Notes,
-    DateTimeOffset? OccurredAt) : IRequest<StockTransferResultDto>;
+    DateTimeOffset? OccurredAt) : IRequest<StockTransferResultDto>, IExclusiveCommand;
 
 public sealed record StockTransferResultDto(
     Guid TransferOutId, Guid TransferInId, decimal QuantityInProductUnit, string ProductUnitCode);

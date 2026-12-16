@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CloudRestaurent.Modules.Sales.Application.Commands;
 
-public sealed record RemoveOrderLineCommand(Guid OrderId, Guid LineId) : IRequest<OrderDto>;
+public sealed record RemoveOrderLineCommand(Guid OrderId, Guid LineId) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class RemoveOrderLineHandler(
     IAppDbContext db, PromotionRecomputer promotions, ICurrentUser currentUser, KitchenDispatcher kitchen)

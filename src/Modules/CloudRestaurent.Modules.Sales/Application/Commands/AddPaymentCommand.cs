@@ -14,7 +14,7 @@ public sealed record AddPaymentCommand(
     Guid OrderId,
     PaymentMethod Method,
     decimal Amount,
-    string? Reference) : IRequest<OrderDto>;
+    string? Reference) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class AddPaymentValidator : AbstractValidator<AddPaymentCommand>
 {

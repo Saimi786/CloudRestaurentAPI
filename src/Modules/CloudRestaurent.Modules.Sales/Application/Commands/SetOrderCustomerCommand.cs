@@ -16,7 +16,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Commands;
 /// The customer could previously only be set when the order was opened, so a cashier who
 /// asked for the phone number after ringing items up had no way to record it.
 /// </summary>
-public sealed record SetOrderCustomerCommand(Guid OrderId, Guid? CustomerId) : IRequest<OrderDto>;
+public sealed record SetOrderCustomerCommand(Guid OrderId, Guid? CustomerId) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class SetOrderCustomerHandler(
     IAppDbContext db, ICurrentUser currentUser, PromotionRecomputer promotions)

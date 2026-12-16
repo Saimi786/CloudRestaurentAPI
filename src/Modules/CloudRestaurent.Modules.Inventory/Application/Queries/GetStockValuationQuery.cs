@@ -45,7 +45,8 @@ public sealed class GetStockValuationHandler(IAppDbContext db, ICurrentUser curr
                 b.BranchId, BranchName = br.Name,
                 b.ProductId, Sku = p.Sku ?? "", p.Name,
                 b.Quantity,
-                UnitCost = EF.Property<decimal?>(p, "CostPriceAmount")
+                // As StockCost: an ingredient that is never sold may carry its cost as its price.
+                UnitCost = EF.Property<decimal?>(p, "CostPriceAmount") ?? (p.IsSold ? (decimal?)null : p.BasePrice.Amount)
             })
             .OrderBy(x => x.BranchName).ThenBy(x => x.Name)
             .ToListAsync(ct);

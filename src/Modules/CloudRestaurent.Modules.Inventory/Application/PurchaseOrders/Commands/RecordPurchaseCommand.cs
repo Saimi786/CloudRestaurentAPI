@@ -45,7 +45,7 @@ public sealed record RecordPurchaseCommand(
     // Optional payment taken at the same time.
     decimal? PayNowAmount,
     ContactPaymentMethod? PayMethod,
-    string? PayReference) : IRequest<PurchaseOrderDto>;
+    string? PayReference) : IRequest<PurchaseOrderDto>, IExclusiveCommand;
 
 public sealed class RecordPurchaseValidator : AbstractValidator<RecordPurchaseCommand>
 {

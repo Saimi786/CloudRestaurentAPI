@@ -20,7 +20,7 @@ namespace CloudRestaurent.Modules.Sales.Application.Commands;
 /// Close a ticket. <paramref name="OnCredit"/> settles it against the customer's account
 /// instead of demanding the money now — the "credit sale" every POS offers a regular.
 /// </summary>
-public sealed record CloseOrderCommand(Guid OrderId, bool OnCredit = false) : IRequest<OrderDto>;
+public sealed record CloseOrderCommand(Guid OrderId, bool OnCredit = false) : IRequest<OrderDto>, IExclusiveCommand;
 
 public sealed class CloseOrderHandler(
     IAppDbContext db,
@@ -236,17 +236,16 @@ public sealed class CloseOrderHandler(
         var choiceUnits = await db.Set<Unit>().AsNoTracking()
             .Where(u => choiceUnitIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, ct);
 
-        // Cost per product unit. An ingredient with no cost yet falls back to its list price,
-        // as recipe costing does; something sold as it is doesn't, or it would show no profit.
+        // Cost per product unit, as stock is valued everywhere.
         var costedIds = productIds.Concat(ingredientProductIds).Concat(choiceProductIds).Distinct().ToList();
         var prices = await db.Set<Product>().AsNoTracking()
             .Where(p => costedIds.Contains(p.Id))
-            .Select(p => new { p.Id, Cost = EF.Property<decimal?>(p, "CostPriceAmount"), List = p.BasePrice.Amount })
+            .Select(p => new { p.Id, Cost = EF.Property<decimal?>(p, "CostPriceAmount"), List = p.BasePrice.Amount, p.IsSold })
             .ToDictionaryAsync(p => p.Id, ct);
-        void AddCost(Guid lineId, Guid productId, decimal quantity, bool ingredient)
+        void AddCost(Guid lineId, Guid productId, decimal quantity)
         {
             if (!prices.TryGetValue(productId, out var price)) return;
-            var unitCost = price.Cost ?? (ingredient ? price.List : 0m);
+            var unitCost = StockCost.Of(price.Cost, price.List, price.IsSold);
             costByLine[lineId] = costByLine.GetValueOrDefault(lineId) + quantity * unitCost;
         }
 
@@ -290,7 +289,7 @@ public sealed class CloseOrderHandler(
                 var totalDelta = -line.Quantity;
                 var balance = await BalanceForAsync(product.Id);
                 balance.Apply(totalDelta, DateTimeOffset.UtcNow);
-                AddCost(line.LineId, product.Id, line.Quantity, ingredient: false);
+                AddCost(line.LineId, product.Id, line.Quantity);
 
                 db.Set<StockMovement>().Add(new StockMovement(
                     Guid.NewGuid(), tenantId, order.BranchId, product.Id, product.UnitId,
@@ -330,7 +329,7 @@ public sealed class CloseOrderHandler(
 
                 var balance = await BalanceForAsync(product.Id);
                 balance.Apply(totalDelta, DateTimeOffset.UtcNow);
-                AddCost(line.LineId, product.Id, -totalDelta, ingredient: true);
+                AddCost(line.LineId, product.Id, -totalDelta);
 
                 db.Set<StockMovement>().Add(new StockMovement(
                     Guid.NewGuid(), tenantId, order.BranchId, product.Id, ingred.UnitId,
@@ -353,7 +352,7 @@ public sealed class CloseOrderHandler(
             var used = entered * from.ConversionFactor / to.ConversionFactor;
 
             (await BalanceForAsync(product.Id)).Apply(-used, DateTimeOffset.UtcNow);
-            AddCost(choice.OrderLineId, product.Id, used, ingredient: true);
+            AddCost(choice.OrderLineId, product.Id, used);
             db.Set<StockMovement>().Add(new StockMovement(
                 Guid.NewGuid(), tenantId, order.BranchId, product.Id, from.Id,
                 StockMovementType.Sale, -entered, -used,

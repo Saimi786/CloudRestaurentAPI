@@ -154,6 +154,19 @@ public class AppDbContext(
             ? await Database.BeginTransactionAsync(cancellationToken)
             : null;
 
+    public async Task LockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    {
+        var key = $"tenant:{tenantId:N}";
+        var got = new Microsoft.Data.SqlClient.SqlParameter("@got", System.Data.SqlDbType.Int)
+            { Direction = System.Data.ParameterDirection.Output };
+        await Database.ExecuteSqlRawAsync(
+            "EXEC @got = sp_getapplock @Resource = @key, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 20000",
+            [got, new Microsoft.Data.SqlClient.SqlParameter("@key", key)], cancellationToken);
+        if ((int)got.Value < 0)
+            throw new CloudRestaurent.Application.Common.Exceptions.ConflictException(
+                "The system is busy saving other work. Please try again.");
+    }
+
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         // Snapshot audit entries BEFORE the save: ChangeTracker entries may have keys

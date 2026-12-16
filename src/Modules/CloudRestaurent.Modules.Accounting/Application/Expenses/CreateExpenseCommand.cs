@@ -17,7 +17,7 @@ public sealed record CreateExpenseCommand(
     decimal Amount,
     string Currency,
     PaymentMethod Method,
-    DateTimeOffset? OccurredAt) : IRequest<ExpenseDto>;
+    DateTimeOffset? OccurredAt) : IRequest<ExpenseDto>, IExclusiveCommand;
 
 public sealed class CreateExpenseValidator : AbstractValidator<CreateExpenseCommand>
 {
@@ -50,6 +50,7 @@ public sealed class CreateExpenseHandler(
 
         var branch = await db.Set<Branch>().FirstOrDefaultAsync(b => b.Id == request.BranchId, ct)
             ?? throw new NotFoundException("Branch", request.BranchId);
+        user.EnsureCanAccess(request.BranchId);
 
         var account = await db.Set<Account>().FirstOrDefaultAsync(a => a.Id == request.ExpenseAccountId, ct)
             ?? throw new NotFoundException("Account", request.ExpenseAccountId);

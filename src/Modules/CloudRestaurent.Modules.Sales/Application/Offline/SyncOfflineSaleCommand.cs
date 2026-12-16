@@ -40,7 +40,7 @@ public sealed record SyncOfflineSaleCommand(
     IReadOnlyList<OfflineSaleLine> Lines,
     IReadOnlyList<OfflineSalePayment>? Payments,
     /// <summary>False for a ticket that was still open on the till when it reconnected.</summary>
-    bool Completed = true) : IRequest<OfflineSaleResultDto>;
+    bool Completed = true) : IRequest<OfflineSaleResultDto>, IExclusiveCommand;
 
 public sealed record OfflineSaleResultDto(
     Guid ClientSaleId, Guid OrderId, string? OrderNumber,

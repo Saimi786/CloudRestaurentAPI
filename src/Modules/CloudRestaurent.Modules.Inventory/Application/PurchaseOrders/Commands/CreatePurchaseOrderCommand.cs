@@ -18,7 +18,7 @@ public sealed record CreatePurchaseOrderCommand(
     DateOnly? ExpectedDate,
     string Currency,
     string? Notes,
-    IReadOnlyList<PurchaseOrderLineInput> Lines) : IRequest<PurchaseOrderDto>;
+    IReadOnlyList<PurchaseOrderLineInput> Lines) : IRequest<PurchaseOrderDto>, IExclusiveCommand;
 
 public sealed class CreatePurchaseOrderValidator : AbstractValidator<CreatePurchaseOrderCommand>
 {
@@ -100,8 +100,8 @@ public sealed class CreatePurchaseOrderHandler(
     }
 }
 
-public sealed record SendPurchaseOrderCommand(Guid Id) : IRequest;
-public sealed record CancelPurchaseOrderCommand(Guid Id) : IRequest;
+public sealed record SendPurchaseOrderCommand(Guid Id) : IRequest, IExclusiveCommand;
+public sealed record CancelPurchaseOrderCommand(Guid Id) : IRequest, IExclusiveCommand;
 
 public sealed class SendPurchaseOrderHandler(IAppDbContext db) : IRequestHandler<SendPurchaseOrderCommand>
 {

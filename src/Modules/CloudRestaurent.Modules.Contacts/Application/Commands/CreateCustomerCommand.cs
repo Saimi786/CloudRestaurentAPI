@@ -26,7 +26,7 @@ public sealed record CreateCustomerCommand(
     AddressDto? ShippingAddress = null,
     Guid? CustomerGroupId = null,
     DateOnly? DateOfBirth = null,
-    Gender? Gender = null) : IRequest<CustomerDto>;
+    Gender? Gender = null) : IRequest<CustomerDto>, IExclusiveCommand;
 
 public sealed class CreateCustomerValidator : AbstractValidator<CreateCustomerCommand>
 {

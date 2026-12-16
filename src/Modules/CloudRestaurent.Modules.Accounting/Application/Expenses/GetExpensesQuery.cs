@@ -10,13 +10,14 @@ public sealed record GetExpensesQuery(
     Guid? BranchId, DateTimeOffset? From, DateTimeOffset? To, int Take = 200)
     : IRequest<IReadOnlyList<ExpenseDto>>;
 
-public sealed class GetExpensesHandler(IAppDbContext db, IIdentityService identity, ITenantContext tenant)
+public sealed class GetExpensesHandler(IAppDbContext db, IIdentityService identity, ITenantContext tenant, ICurrentUser user)
     : IRequestHandler<GetExpensesQuery, IReadOnlyList<ExpenseDto>>
 {
     public async Task<IReadOnlyList<ExpenseDto>> Handle(GetExpensesQuery request, CancellationToken ct)
     {
         var q = db.Set<Expense>().AsNoTracking();
-        if (request.BranchId.HasValue) q = q.Where(e => e.BranchId == request.BranchId.Value);
+        var scope = user.ReportScope(request.BranchId);
+        if (scope is not null) q = q.Where(e => scope.Contains(e.BranchId));
         if (request.From.HasValue) q = q.Where(e => e.OccurredAt >= request.From.Value);
         if (request.To.HasValue) q = q.Where(e => e.OccurredAt < request.To.Value);
 
