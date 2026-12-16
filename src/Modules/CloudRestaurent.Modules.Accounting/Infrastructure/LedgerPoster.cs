@@ -182,10 +182,20 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
         var ccy = refund.Currency;
 
         // Credit Cash/Bank — money out
-        lines.Add(new AccountTransaction(
-            Guid.NewGuid(), tenantId, refundAcct.Id, LedgerSide.Credit,
-            refund.Amount, ccy, "Refund", refundId,
-            $"Refund on {order.OrderNumber}", batchId, op));
+        if (refund.PaidOutAmount > 0)
+            lines.Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, refundAcct.Id, LedgerSide.Credit,
+                refund.PaidOutAmount, ccy, "Refund", refundId,
+                $"Refund on {order.OrderNumber}", batchId, op));
+        // Credit Accounts Receivable — the customer simply owes less
+        if (refund.AccountAmount > 0)
+        {
+            if (byCode.GetValueOrDefault("1100") is not { } arAcct) return;
+            lines.Add(new AccountTransaction(
+                Guid.NewGuid(), tenantId, arAcct.Id, LedgerSide.Credit,
+                refund.AccountAmount, ccy, "Refund", refundId,
+                $"Returned on account — {order.OrderNumber}", batchId, op));
+        }
 
         // Debit Sales Revenue + Tax Payable — reverse what was booked
         if (refundSubtotal > 0)
@@ -314,6 +324,9 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
             .FirstOrDefaultAsync(p => p.Id == contactPaymentId, ct);
         if (payment is null || payment.Direction != ContactPaymentDirection.In) return;
 
+        // The receipt may be settling an opening balance; that has to be on the books first.
+        await PostCustomerOpeningBalancesAsync(tenantId, ct);
+
         var accounts = await db.Set<Account>().AsNoTracking().Where(a => a.IsActive).ToListAsync(ct);
         var byCode = accounts.ToDictionary(a => a.Code);
         var ar = byCode.GetValueOrDefault("1100");
@@ -347,6 +360,33 @@ public sealed class LedgerPoster(IAppDbContext db) : ILedgerPoster
             amount, currency, "ContactReceipt", payment.Id,
             "Customer payment received", batchId, when));
 
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PostCustomerOpeningBalancesAsync(Guid tenantId, CancellationToken ct)
+    {
+        const string source = "OpeningBalance";
+        var pending = await db.Set<Customer>().AsNoTracking()
+            .Where(c => (c.Type == ContactType.Customer || c.Type == ContactType.Both)
+                     && c.OpeningBalance.Amount > 0
+                     && !db.Set<AccountTransaction>().Any(t => t.SourceType == source && t.SourceId == c.Id))
+            .ToListAsync(ct);
+        if (pending.Count == 0) return;
+
+        var byCode = await db.Set<Account>().AsNoTracking()
+            .Where(a => a.IsActive && (a.Code == "1100" || a.Code == "3000"))
+            .ToDictionaryAsync(a => a.Code, ct);
+        if (!byCode.TryGetValue("1100", out var ar) || !byCode.TryGetValue("3000", out var equity)) return;
+
+        foreach (var c in pending)
+        {
+            var batchId = $"OPEN-{c.Id:N}";
+            foreach (var (account, side) in new[] { (ar, LedgerSide.Debit), (equity, LedgerSide.Credit) })
+                db.Set<AccountTransaction>().Add(new AccountTransaction(
+                    Guid.NewGuid(), tenantId, account.Id, side,
+                    c.OpeningBalance.Amount, c.OpeningBalance.Currency, source, c.Id,
+                    "Customer opening balance", batchId, c.CreatedAt));
+        }
         await db.SaveChangesAsync(ct);
     }
 

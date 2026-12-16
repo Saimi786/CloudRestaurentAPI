@@ -136,7 +136,8 @@ public sealed class CloseOrderHandler(
     }
 
     /// <summary>
-    /// What a customer owes right now: opening balance + unpaid credit sales − receipts.
+    /// What a customer owes right now: opening balance + unpaid credit sales − returns taken off
+    /// the account − receipts.
     /// </summary>
     internal static async Task<decimal> CustomerOutstandingAsync(
         IAppDbContext db, Guid customerId, CancellationToken ct)
@@ -159,8 +160,11 @@ public sealed class CloseOrderHandler(
             .GroupBy(p => p.OrderId)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
+        var creditedByOrder = await CreditedByOrderAsync(db, orderIds, ct);
+
         var charged = creditOrders.Sum(o =>
-            Math.Max(0, o.GrandTotalAmount - paidByOrder.GetValueOrDefault(o.Id)));
+            Math.Max(0, o.GrandTotalAmount - paidByOrder.GetValueOrDefault(o.Id)
+                        - creditedByOrder.GetValueOrDefault(o.Id)));
 
         var received = await db.Set<ContactPayment>().AsNoTracking()
             .Where(cp => cp.ContactId == customerId && cp.Direction == ContactPaymentDirection.In)
@@ -169,6 +173,16 @@ public sealed class CloseOrderHandler(
 
         return opening + charged - received.Sum();
     }
+
+    /// <summary>Returns that came off the customer's account, per order.</summary>
+    internal static async Task<Dictionary<Guid, decimal>> CreditedByOrderAsync(
+        IAppDbContext db, IReadOnlyCollection<Guid> orderIds, CancellationToken ct) =>
+        (await db.Set<Refund>().AsNoTracking()
+            .Where(r => orderIds.Contains(r.OrderId) && r.AccountAmount > 0)
+            .Select(r => new { r.OrderId, r.AccountAmount })
+            .ToListAsync(ct))
+        .GroupBy(r => r.OrderId)
+        .ToDictionary(g => g.Key, g => g.Sum(x => x.AccountAmount));
 
     private static async Task DeductRecipeStockAsync(
         IAppDbContext db, Guid tenantId, Order order, CancellationToken ct)

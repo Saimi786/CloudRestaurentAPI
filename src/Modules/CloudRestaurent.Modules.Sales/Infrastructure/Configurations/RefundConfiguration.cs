@@ -12,6 +12,8 @@ public sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.HasKey(r => r.Id);
 
         builder.Property(r => r.Amount).HasPrecision(18, 4);
+        builder.Property(r => r.AccountAmount).HasPrecision(18, 4);
+        builder.Ignore(r => r.PaidOutAmount);
         builder.Property(r => r.Currency).HasMaxLength(3).IsRequired();
         builder.Property(r => r.Method).HasConversion<int>();
         builder.Property(r => r.Reason).HasMaxLength(500);

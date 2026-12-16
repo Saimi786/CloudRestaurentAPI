@@ -3,6 +3,7 @@ using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Domain.Common;
 using CloudRestaurent.Modules.Contacts.Application.Payments;
 using CloudRestaurent.Modules.Contacts.Domain;
+using CloudRestaurent.Modules.Sales.Application.Commands;
 using CloudRestaurent.Modules.Sales.Domain;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -77,13 +78,16 @@ public sealed class GetCustomerReceivableHandler(IAppDbContext db)
             .GroupBy(p => p.OrderId)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
+        var credited = await CloseOrderHandler.CreditedByOrderAsync(db, ids, ct);
+
         return orders
             .Select(o =>
             {
                 var p = paid.GetValueOrDefault(o.Id);
+                var back = credited.GetValueOrDefault(o.Id);
                 return new { o.CustomerId, Dto = new CreditSaleDto(
                     o.Id, o.OrderNumber, o.ClosedAt ?? default,
-                    o.GrandTotalAmount, p, Math.Max(0, o.GrandTotalAmount - p)) };
+                    o.GrandTotalAmount, p, Math.Max(0, o.GrandTotalAmount - p - back), back) };
             })
             .Where(x => x.Dto.Outstanding > 0.0001m)
             .OrderByDescending(x => x.Dto.ClosedAt)
@@ -111,11 +115,14 @@ public sealed class GetCustomerReceivableHandler(IAppDbContext db)
             .GroupBy(p => p.OrderId)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
 
+        var credited = await CloseOrderHandler.CreditedByOrderAsync(db, ids, ct);
+
         return orders
             .GroupBy(o => o.CustomerId)
             .ToDictionary(
                 g => g.Key,
-                g => g.Sum(o => Math.Max(0, o.GrandTotalAmount - paid.GetValueOrDefault(o.Id))));
+                g => g.Sum(o => Math.Max(0,
+                    o.GrandTotalAmount - paid.GetValueOrDefault(o.Id) - credited.GetValueOrDefault(o.Id))));
     }
 }
 
@@ -199,6 +206,18 @@ public sealed class RecordCustomerReceiptHandler(
             null, request.Notes, userId);
 
         db.Set<ContactPayment>().Add(payment);
+
+        // Cash taken at the till is in the drawer, so the shift has to expect it.
+        if (request.Method == ContactPaymentMethod.Cash)
+        {
+            var shift = await db.Set<CashRegisterShift>()
+                .FirstOrDefaultAsync(s => s.Status == ShiftStatus.Open && s.OpenedByUserId == userId, ct);
+            if (shift is not null)
+                db.Set<CashRegisterShiftMovement>().Add(shift.RecordMovement(
+                    ShiftMovementType.CashIn, request.Amount, payment.Id, payment.Number,
+                    $"Received from {customer.FullName}"));
+        }
+
         await db.SaveChangesAsync(ct);
 
         // Debit cash/bank, credit Accounts Receivable.

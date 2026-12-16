@@ -51,7 +51,8 @@ public sealed class CreateCustomerValidator : AbstractValidator<CreateCustomerCo
     }
 }
 
-public sealed class CreateCustomerHandler(IAppDbContext db, ITenantContext tenantContext)
+public sealed class CreateCustomerHandler(
+    IAppDbContext db, ITenantContext tenantContext, ILedgerPoster ledger)
     : IRequestHandler<CreateCustomerCommand, CustomerDto>
 {
     public async Task<CustomerDto> Handle(CreateCustomerCommand request, CancellationToken ct)
@@ -102,6 +103,8 @@ public sealed class CreateCustomerHandler(IAppDbContext db, ITenantContext tenan
         }
 
         await db.SaveChangesAsync(ct);
+        if (request.OpeningBalanceAmount > 0)
+            await ledger.PostCustomerOpeningBalancesAsync(tenantId, ct);
 
         return CustomerDtoBuilder.Build(db, customer);
     }

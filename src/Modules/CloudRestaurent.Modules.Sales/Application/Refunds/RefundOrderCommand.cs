@@ -1,6 +1,7 @@
 using CloudRestaurent.Application.Common.Abstractions;
 using CloudRestaurent.Application.Common.Exceptions;
 using CloudRestaurent.Modules.Inventory.Domain;
+using CloudRestaurent.Modules.Sales.Application.Commands;
 using CloudRestaurent.Modules.Sales.Domain;
 using FluentValidation;
 using MediatR;
@@ -55,9 +56,21 @@ public sealed class RefundOrderHandler(
             throw new BusinessRuleException(
                 $"Refund of {request.Amount:0.00} would exceed already-refunded {alreadyRefunded:0.00} of total {order.GrandTotalAmount:0.00}.");
 
+        // Returning something that was never paid for must not pay cash out: it comes off what
+        // the customer owes first. Only what they have already paid is handed back.
+        var accountAmount = 0m;
+        if (order.IsCreditSale && order.CustomerId is { } customerId)
+        {
+            var alreadyCredited = await db.Set<Refund>()
+                .Where(r => r.OrderId == order.Id).SumAsync(r => (decimal?)r.AccountAmount, ct) ?? 0m;
+            var soldOnAccount = order.GrandTotalAmount - order.Payments.Sum(p => p.Amount.Amount) - alreadyCredited;
+            var owes = await CloseOrderHandler.CustomerOutstandingAsync(db, customerId, ct);
+            accountAmount = Math.Max(0m, Math.Min(request.Amount, Math.Min(soldOnAccount, owes)));
+        }
+
         var refund = new Refund(
             Guid.NewGuid(), tenantId, order.Id, order.BranchId, userId,
-            request.Amount, order.Currency, request.Method, request.Reason);
+            request.Amount, order.Currency, request.Method, request.Reason, accountAmount);
 
         // Optional return-lines: create stock-back movements for restock=true lines.
         if (request.Lines is { Count: > 0 })
@@ -119,7 +132,7 @@ public sealed class RefundOrderHandler(
         db.Set<Refund>().Add(refund);
 
         // Cash refund out of an open till → register-side Refund movement
-        if (request.Method == PaymentMethod.Cash)
+        if (request.Method == PaymentMethod.Cash && refund.PaidOutAmount > 0)
         {
             var shift = await db.Set<CashRegisterShift>()
                 .FirstOrDefaultAsync(s =>
@@ -128,7 +141,7 @@ public sealed class RefundOrderHandler(
                     s.BranchId == order.BranchId, ct);
             if (shift is not null)
                 db.Set<CashRegisterShiftMovement>().Add(shift.RecordMovement(
-                    ShiftMovementType.Refund, request.Amount, refund.Id, order.OrderNumber, request.Reason));
+                    ShiftMovementType.Refund, refund.PaidOutAmount, refund.Id, order.OrderNumber, request.Reason));
         }
 
         await db.SaveChangesAsync(ct);
@@ -143,7 +156,7 @@ public sealed class RefundOrderHandler(
             refund.RefundedByUserId, byId.GetValueOrDefault(refund.RefundedByUserId, "—"),
             refund.Amount, refund.Currency,
             refund.Method, refund.Method.ToString(),
-            refund.Reason, refund.RefundedAt, lineDtos);
+            refund.Reason, refund.RefundedAt, lineDtos, refund.AccountAmount);
     }
 
     internal static async Task<IReadOnlyList<RefundLineDto>> BuildLineDtos(

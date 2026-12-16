@@ -18,6 +18,8 @@ public sealed record RefundDto(
     string MethodName,
     string? Reason,
     DateTimeOffset RefundedAt,
-    IReadOnlyList<RefundLineDto> Lines);
+    IReadOnlyList<RefundLineDto> Lines,
+    /// <summary>The part taken off the customer's account instead of paid back.</summary>
+    decimal AccountAmount = 0m);
 
 public sealed record RefundLineInput(Guid OrderLineId, decimal Quantity, bool Restock);

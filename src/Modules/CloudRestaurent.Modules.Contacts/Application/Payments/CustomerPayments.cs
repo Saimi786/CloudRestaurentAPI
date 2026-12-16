@@ -58,7 +58,9 @@ public sealed record CreditSaleDto(
     DateTimeOffset ClosedAt,
     decimal Total,
     decimal Paid,
-    decimal Outstanding);
+    decimal Outstanding,
+    /// <summary>Goods returned and taken off the account.</summary>
+    decimal Returned = 0m);
 
 // =====================================================================================
 // Queries

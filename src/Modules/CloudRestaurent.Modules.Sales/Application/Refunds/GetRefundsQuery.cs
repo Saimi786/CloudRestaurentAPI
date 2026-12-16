@@ -34,7 +34,7 @@ public sealed class GetRefundsForOrderHandler(IAppDbContext db, IIdentityService
                 r.RefundedByUserId, users.GetValueOrDefault(r.RefundedByUserId, "—"),
                 r.Amount, r.Currency,
                 r.Method, r.Method.ToString(),
-                r.Reason, r.RefundedAt, lines));
+                r.Reason, r.RefundedAt, lines, r.AccountAmount));
         }
         return result;
     }

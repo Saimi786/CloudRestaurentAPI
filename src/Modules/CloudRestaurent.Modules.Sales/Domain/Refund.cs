@@ -13,6 +13,13 @@ public class Refund : AuditableEntity<Guid>, ITenantScoped
     public Guid BranchId { get; private set; }
     public Guid RefundedByUserId { get; private set; }
     public decimal Amount { get; private set; }
+    /// <summary>
+    /// The part of <see cref="Amount"/> taken off what the customer owes rather than handed
+    /// back: goods returned from a credit sale that was never paid for.
+    /// </summary>
+    public decimal AccountAmount { get; private set; }
+    /// <summary>What actually left the till or bank.</summary>
+    public decimal PaidOutAmount => Amount - AccountAmount;
     public string Currency { get; private set; } = null!;
     public PaymentMethod Method { get; private set; }
     public string? Reason { get; private set; }
@@ -25,15 +32,18 @@ public class Refund : AuditableEntity<Guid>, ITenantScoped
 
     public Refund(
         Guid id, Guid tenantId, Guid orderId, Guid branchId, Guid refundedByUserId,
-        decimal amount, string currency, PaymentMethod method, string? reason)
+        decimal amount, string currency, PaymentMethod method, string? reason,
+        decimal accountAmount = 0m)
     {
         if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), "Refund amount must be > 0.");
+        if (accountAmount < 0 || accountAmount > amount) throw new ArgumentOutOfRangeException(nameof(accountAmount));
         Id = id;
         TenantId = tenantId;
         OrderId = orderId;
         BranchId = branchId;
         RefundedByUserId = refundedByUserId;
         Amount = amount;
+        AccountAmount = accountAmount;
         Currency = currency;
         Method = method;
         Reason = reason;

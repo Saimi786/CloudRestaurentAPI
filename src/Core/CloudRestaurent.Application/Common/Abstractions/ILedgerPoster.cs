@@ -52,4 +52,11 @@ public interface ILedgerPoster
     /// Receivable. Idempotent per contactPaymentId.
     /// </summary>
     Task PostContactReceiptAsync(Guid tenantId, Guid contactPaymentId, CancellationToken ct);
+
+    /// <summary>
+    /// What customers already owed when they were entered: debit Accounts Receivable, credit
+    /// Owner's Equity. Covers every customer not posted yet, so ones entered before this
+    /// existed are picked up too. Idempotent per customer.
+    /// </summary>
+    Task PostCustomerOpeningBalancesAsync(Guid tenantId, CancellationToken ct);
 }

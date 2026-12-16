@@ -27,7 +27,8 @@ public sealed class ImportContactsValidator : AbstractValidator<ImportContactsCo
     }
 }
 
-public sealed class ImportContactsHandler(IAppDbContext db, ITenantContext tenantContext)
+public sealed class ImportContactsHandler(
+    IAppDbContext db, ITenantContext tenantContext, ILedgerPoster ledger)
     : IRequestHandler<ImportContactsCommand, ImportResultDto>
 {
     public async Task<ImportResultDto> Handle(ImportContactsCommand request, CancellationToken ct)
@@ -142,7 +143,11 @@ public sealed class ImportContactsHandler(IAppDbContext db, ITenantContext tenan
             imported++;
         }
 
-        if (imported > 0) await db.SaveChangesAsync(ct);
+        if (imported > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            await ledger.PostCustomerOpeningBalancesAsync(tenantId, ct);
+        }
 
         return new ImportResultDto(
             TotalRows: data.Count,
